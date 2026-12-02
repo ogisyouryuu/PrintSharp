@@ -20,7 +20,7 @@
 
 用一份类 Excel 的网格文档导出 **Excel**、**PDF**、**HTML**、**PNG**、**无损 WebP** 或**可编辑的 Word（DOCX）**。浏览器预览和 Windows 打印也使用同一份网格。
 
-> **状态：** 早期库（`0.5.1`）。稳定版本前，公开 API 和渲染行为可能会演进。
+> **状态：** 早期库（`0.5.2`）。稳定版本前，公开 API 和渲染行为可能会演进。
 
 HTTP 微服务：[PrintSharp.Api](src/PrintSharp.Api/README.md) 支持 Base64 或 multipart 上传 Excel 模板、类型化 JSON 多表数据，并返回 PDF 或 XLSX 文件。运行命令：`dotnet run --project src/PrintSharp.Api --urls http://127.0.0.1:5080`。
 
@@ -248,6 +248,24 @@ Excel 模板使用 `ExcelTemplateParser.Instance.RenderReport(path, data, settin
 行组超过整页可用高度、合并单元格跨越区域边界、列宽超过可打印宽度时明确报错。
 自定义纸张须提供正的宽高。暂不根据文本折行自动测量行高；页尾紧随明细，末页不拉伸行高。
 
+## 分组、子报表和显式分页
+
+使用 `BodyGrouped` 可按输入顺序对连续键分组，支持三层。需要把相同键归到同一组时，先在调用方排序。组头和组尾可用 `PageBuilder` 定义多行；`GroupContext<T>.Items` 提供本组记录，`ItemsBefore` 提供之前的记录，便于计算小计和累计值。分页时可通过 `PageContext.GroupRanges` 读取各组在本页的逻辑行范围及明细子范围。
+
+`BodySubreport` 在每条父明细后按选择器展开子记录。`PageBuilder.Subreport` 可以在独立区段、组头或组尾插入子报表。子报表沿用父页列宽，`Columns(startColumn, columnCount)` 设置子块位置和宽度。空子集默认收起，可通过 `WhenEmpty(Reserve)` 保留子表头和表尾。可以指定跨页重复子表头、整块同页和父行与子表开头同页。库支持最多八级嵌套。参见 [WinForms 示例](demos/PrintSharp.WinForms.Demo/StructuredReports.cs)。
+
+`BodyRowOffset` 和 `BodyRowCount` 按原逻辑明细区的网格行计算，其中包含分组区段和子报表行，额外重复的组头或子表头不会改变这个范围。`SumBodyColumn` 只加指定列，跳过分组表头、分组表尾和额外重复的子表头。父子金额都放在同一列时，应在调用方分列或按业务范围计算。组尾的 `SumGroupColumn` 对完整分组生成 Excel 公式。跨工作表的分组或超过 Excel 公式长度限制的小计使用调用方提供的计算值。Excel 单表模式保留连续逻辑行，因此仅显示一次各组头和子表头。
+
+`PageBreak()` 在当前流式行位置改页，`PageBreakBefore(rowIndex)` 使用从 0 开始的行索引，`BreakBefore<T>(predicate)` 根据明细条件改页。组可使用 `PageBreakBefore()` 从新页开始。起止边界和重复改页指令不会生成空白页，改页位置和合并区或保留区段冲突时会抛出异常。普通页须指定纸张尺寸。普通 Excel 模板中可使用只含 `{{#PageBreak}}` 的标记行，并为生成的页面提供纸张设置。Excel `SingleSheet` 输出行打印分页符，使用固定打印缩放。
+
+## 网格上的线条和图形
+
+`PageBuilder.Drawings` 支持直线、矩形和椭圆。坐标以从 0 开始的列和行为基准，小数代表该列或行内的比例。`new GridPoint(2.5f, 1)` 指第三列的中点、第二行的顶边。图形在单元格内容和边框之后绘制，行列尺寸由同一网格决定。跨页线条在分页边界裁切，重复页头和页尾中的图形随所在行一起重复。PDF、图像、HTML、Canvas 预览和 Windows 打印会绘制图形。Excel 和 Word 输出保留行列与值，省略叠加图形。
+
+## 模板行钩子
+
+`ExcelTemplate<TData>.Render` 和 `ExcelTemplateParser.RenderReport` 支持 `hooks: h => h.Row<TItem>((row, item) => ...)`。回调在重复行绑定完成后运行，可按占位符名称或从 0 开始的列号定位单元格。可修改值和样式，或调用 `row.Hide()` 从输出和分页明细范围移除该行。使用行钩子或改页标记的模板使用原始磅值行高进行分页和导出。隐藏行时，调用方预先计算的总计仍需按相同条件筛选数据。
+
 ## Excel 报表输出与公式
 
 `ExcelReportLayout.SingleSheet` 为每个逻辑 Report 生成连续工作表，支持打印标题和可选冻结页头。默认 `PerPhysicalPage` 按物理页生成工作表。
@@ -336,8 +354,8 @@ dotnet run --project demos/PrintSharp.WinForms.Demo
 推送未使用的 `vMAJOR.MINOR.PATCH` 标签，会以同一版本发布 14 个 NuGet 包和 `@printsharp/preview`。NuGet 工作流构建并测试解决方案、验证包内容与消费项目，然后发布到 NuGet.org 和 GitHub Packages；npm 工作流构建预览包并携带 provenance 发布。
 
 ```bash
-git tag v0.5.1
-git push origin v0.5.1
+git tag v0.5.2
+git push origin v0.5.2
 ```
 
 两端均使用 Trusted Publishing。配置 `NUGET_USER` 和 NuGet.org 针对 `ogisyouryuu/PrintSharp`、`nuget.yml` 的策略，并在 npm 配置 `npm.yml` trusted publisher。本机不需要 API Key，不要复用已发布的版本号。

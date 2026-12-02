@@ -10,6 +10,20 @@ namespace PrintSharp.Pdf.Tests;
 public sealed class PreviewTests
 {
     [Fact]
+    public void DrawingsUseExistingPreviewCommandsAndPreserveText()
+    {
+        var document = Document.Create(d => d.Page(p => p.Columns(100).Row(35, row => row.Cell("Guest"))
+            .Drawings(shapes => shapes
+                .Line(new GridPoint(0, 0), new GridPoint(1, 1), new BorderLine(BorderStyle.Dashed, ColorSpec.Black, 1))
+                .Ellipse(new GridPoint(0.6f, 0.1f), new GridPoint(0.9f, 0.8f),
+                    new BorderLine(BorderStyle.Thin, ColorSpec.Black, 1), ColorSpec.White))));
+        var preview = SkiaPdfRenderer.Instance.CreatePreview(document);
+        Assert.Equal(new[] { "line", "image" }, preview.Pages[0].Commands.TakeLast(2).Select(c => c.Op));
+        Assert.Equal("Guest", Assert.Single(preview.Pages[0].TextRegions).Text);
+        Assert.NotEmpty(SkiaPdfRenderer.Instance.RenderToBytes(document));
+    }
+
+    [Fact]
     public void PdfExtractsDigitsWithExplicitUnicodeMappings()
     {
         const string text = "R0001 0123456789 12,345.67";

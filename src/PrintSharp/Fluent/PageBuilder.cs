@@ -29,6 +29,99 @@ public sealed class PageBuilder
         _page.Pagination = new PaginationSettings { HeaderRowCount = headerRowCount, FooterRowCount = footerRowCount };
         return this;
     }
+    /// <summary>現在の行カーソルの直前で改ページします。</summary>
+    public PageBuilder PageBreak() => PageBreakBefore(_currentRowCursor);
+
+    /// <summary>0 基準の指定行の直前で改ページします。</summary>
+    public PageBuilder PageBreakBefore(int rowIndex)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(rowIndex);
+        _page.PageBreaks.Add(rowIndex);
+        return this;
+    }
+
+    /// <summary>現在の行カーソルから独立したサブレポートを配置します。</summary>
+    public PageBuilder Subreport<T>(IEnumerable<T> items, Action<SubreportBuilder<T>> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var subreport = new SubreportBuilder<T>();
+        configure(subreport);
+        _currentRowCursor = EndRow;
+        subreport.Append(this, items, null);
+        return this;
+    }
+
+    /// <summary>セルの上に描画する図形を、ページセクションのグリッド座標で定義します。</summary>
+    public PageBuilder Drawings(Action<DrawingBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        configure(new DrawingBuilder(_page));
+        return this;
+    }
+
+    internal int NextRow => _currentRowCursor;
+    internal int EndRow => Math.Max(NextRow, DocumentPaginator.GetRowCount(_page));
+
+    internal void Append(Page block, int startColumn = 0)
+    {
+        int offset = _currentRowCursor;
+        foreach (var row in block.Rows)
+            _page.Rows.Add(new PrintSharp.Grid.Row(offset + row.Index, row.Height, row.DefaultStyle)
+            {
+                IsHidden = row.IsHidden,
+                PointHeightScale = row.PointHeightScale
+            });
+        foreach (var cell in block.Cells)
+            _page.Cells.Add(new Cell(offset + cell.Row, startColumn + cell.Column, cell.Value,
+                cell.RowSpan, cell.ColumnSpan, cell.Type, cell.Style));
+        int rows = DocumentPaginator.GetRowCount(block);
+        foreach (int row in block.PageBreaks)
+        {
+            if (row > rows) throw new InvalidOperationException("A page break is outside its section.");
+            _page.PageBreaks.Add(offset + row);
+        }
+        foreach (var band in block.Bands)
+            _page.Bands.Add(band.Offset(offset));
+        foreach (var drawing in block.Drawings)
+        {
+            if (drawing.From.Row < 0 || drawing.To.Row < 0 || drawing.From.Row > rows || drawing.To.Row > rows)
+                throw new InvalidOperationException("A band drawing point is outside its rows.");
+            _page.Drawings.Add(drawing with
+            {
+                From = new GridPoint(drawing.From.Column + startColumn, drawing.From.Row + offset),
+                To = new GridPoint(drawing.To.Column + startColumn, drawing.To.Row + offset)
+            });
+        }
+        _currentRowCursor += rows;
+    }
+
+    internal void AppendDetail(PrintSharp.Grid.Row row, IEnumerable<Cell> cells)
+    {
+        int index = _currentRowCursor++;
+        _page.Rows.Add(new PrintSharp.Grid.Row(index, row.Height, row.DefaultStyle));
+        foreach (var cell in cells)
+            _page.Cells.Add(new Cell(index, cell.Column, cell.Value, cell.RowSpan, cell.ColumnSpan, cell.Type, cell.Style));
+    }
+
+    internal void AppendRow(float height, Action<RowBuilder> configure)
+    {
+        var builder = new RowBuilder(_currentRowCursor);
+        configure(builder);
+        _page.Rows.Add(new PrintSharp.Grid.Row(_currentRowCursor++, height, builder.BuildRowStyle()));
+        foreach (var cell in builder.BuildCells().GroupBy(c => c.Column).Select(g => g.Last()))
+            _page.Cells.Add(cell);
+    }
+
+    internal void AppendBand(Action<PageBuilder> configure)
+    {
+        var block = new Page { Settings = _page.Settings, SubreportDepth = _page.SubreportDepth,
+            SubreportColumnCount = _page.SubreportColumnCount };
+        configure(new PageBuilder(block));
+        if (block.Columns.Count != 0 || block.Settings != _page.Settings || block.Pagination is not null)
+            throw new InvalidOperationException("Report bands share their parent page settings and columns.");
+        Append(block);
+    }
+
     private readonly Page _page;
     private int _currentRowCursor;
 

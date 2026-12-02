@@ -8,6 +8,7 @@ namespace PrintSharp.Fluent;
 public sealed class StyleBuilder
 {
     private FontSpec? _font;
+    internal FontSpec? BaseFont { init => _font = value; }
     private ColorSpec? _foreColor;
     private ColorSpec? _backColor;
     private BorderSpec? _border;

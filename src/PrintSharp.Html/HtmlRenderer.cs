@@ -50,9 +50,69 @@ internal static class HtmlRenderer
                 .AppendLine();
             foreach (var cell in page.Cells)
                 WriteCell(html, cell, culture);
+            if (page.Drawings.Count != 0) WriteDrawings(html, page);
             html.AppendLine("</section>");
         }
         return html.AppendLine("</body></html>").ToString();
+    }
+
+    private static void WriteDrawings(StringBuilder html, CalculatedPageLayout page)
+    {
+        html.Append(CultureInfo.InvariantCulture,
+            $"<svg aria-hidden=\"true\" style=\"position:absolute;inset:0;pointer-events:none\" width=\"{Points(page.TotalWidth)}\" height=\"{Points(page.TotalHeight)}\" viewBox=\"0 0 {page.TotalWidth} {page.TotalHeight}\">");
+        foreach (var drawing in page.Drawings)
+        {
+            var bounds = drawing.Bounds;
+            if (drawing.Clip is { } clip)
+                html.Append(CultureInfo.InvariantCulture,
+                    $"<svg x=\"{clip.X}\" y=\"{clip.Y}\" width=\"{clip.Width}\" height=\"{clip.Height}\" viewBox=\"{clip.X} {clip.Y} {clip.Width} {clip.Height}\" overflow=\"hidden\">");
+            WriteShape(bounds, duplicate: false);
+            if (drawing.Stroke?.Style == BorderStyle.Double)
+            {
+                if (drawing.Kind == GridDrawingKind.Line)
+                    WriteShape(bounds, duplicate: true);
+                else if (bounds.Width > 3 && bounds.Height > 3)
+                    WriteShape(new LayoutRect(bounds.X + 1.5f, bounds.Y + 1.5f, bounds.Width - 3, bounds.Height - 3), duplicate: true);
+            }
+            if (drawing.Clip is not null) html.Append("</svg>");
+
+            void WriteShape(LayoutRect rect, bool duplicate)
+            {
+                switch (drawing.Kind)
+                {
+                    case GridDrawingKind.Line:
+                        bool horizontal = Math.Abs(drawing.Y1 - drawing.Y2) < 0.001f;
+                        float dx = duplicate && !horizontal ? 1.5f : 0;
+                        float dy = duplicate && horizontal ? 1.5f : 0;
+                        html.Append(CultureInfo.InvariantCulture,
+                            $"<line x1=\"{drawing.X1 + dx}\" y1=\"{drawing.Y1 + dy}\" x2=\"{drawing.X2 + dx}\" y2=\"{drawing.Y2 + dy}\"");
+                        break;
+                    case GridDrawingKind.Ellipse:
+                        html.Append(CultureInfo.InvariantCulture,
+                            $"<ellipse cx=\"{rect.X + rect.Width / 2}\" cy=\"{rect.Y + rect.Height / 2}\" rx=\"{rect.Width / 2}\" ry=\"{rect.Height / 2}\"");
+                        break;
+                    default:
+                        html.Append(CultureInfo.InvariantCulture,
+                            $"<rect x=\"{rect.X}\" y=\"{rect.Y}\" width=\"{rect.Width}\" height=\"{rect.Height}\"");
+                        break;
+                }
+                html.Append(" fill=\"").Append(!duplicate && drawing.Fill is { } fill ? Color(fill) : "none").Append('"');
+                if (drawing.Stroke is { Style: not BorderStyle.None } stroke)
+                {
+                    float width = stroke.Width > 0 ? stroke.Width : stroke.Style switch
+                    {
+                        BorderStyle.Medium => 1.5f, BorderStyle.Thick => 2.5f, BorderStyle.Hair => 0.25f, _ => 0.75f
+                    };
+                    html.Append(CultureInfo.InvariantCulture, $" stroke=\"{Color(stroke.Color ?? ColorSpec.Black)}\" stroke-width=\"{width}\"");
+                    if (stroke.Style == BorderStyle.Dashed)
+                        html.Append(CultureInfo.InvariantCulture, $" stroke-dasharray=\"{width * 3} {width}\"");
+                    if (stroke.Style == BorderStyle.Dotted)
+                        html.Append(CultureInfo.InvariantCulture, $" stroke-dasharray=\"{width} {width * 2}\"");
+                }
+                html.Append("/>");
+            }
+        }
+        html.AppendLine("</svg>");
     }
 
     private static void WriteCell(StringBuilder html, CalculatedCellLayout layout, CultureInfo culture)

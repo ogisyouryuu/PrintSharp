@@ -103,16 +103,24 @@ public sealed class CellBuilder
     public CellBuilder SumBodyColumn(int column, object? value)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(column);
-        string letter = CellReference.ToColumnLetter(column);
         _value = new PageValue(context =>
         {
             var pagination = context.SourcePage.Pagination
                 ?? throw new InvalidOperationException("SumBodyColumn requires a report with a body region.");
             if (context.BodyRowCount == 0) return new FormulaValue("=0", 0);
-            int first = pagination.HeaderRowCount + 1;
-            string formula = $"=SUM({letter}{first}:{letter}{first + context.BodyRowCount - 1})";
-            return new FormulaValue(formula, value is PageValue deferred ? deferred.Resolve(context) : value);
+            int first = pagination.HeaderRowCount + context.RepeatedBodyHeaderRows;
+            object? cached = value is PageValue deferred ? deferred.Resolve(context) : value;
+            return PrintSharp.Layout.DocumentPaginator.CreateSumValue(column, context.DetailRows, first, first + context.BodyRowCount, cached);
         });
+        _type = CellType.Formula;
+        return this;
+    }
+
+    /// <summary>グループフッターで指定列を合計します。複数ページにまたがるグループでは計算済みの値を使用します。</summary>
+    public CellBuilder SumGroupColumn(int column, object? value)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(column);
+        _value = new GroupSum(column, value);
         _type = CellType.Formula;
         return this;
     }

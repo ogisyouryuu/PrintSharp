@@ -40,6 +40,7 @@ public sealed class GridLayoutEngine : ILayoutEngine
     {
         ArgumentNullException.ThrowIfNull(page);
 
+        usePointRowHeights |= page.UsePointRowHeights;
         var settings = page.Settings ?? PageSettings.Default;
         var margins = settings.Margins;
 
@@ -181,6 +182,10 @@ public sealed class GridLayoutEngine : ILayoutEngine
             contentHeight,
             totalWidth,
             totalHeight,
-            calculatedCells);
+            calculatedCells)
+        {
+            Drawings = page.ProjectedDrawings ?? (page.Drawings.Count == 0 ? [] :
+                new DrawingProjection(page, usePointRowHeights).Project(Enumerable.Range(0, rowCount)))
+        };
     }
 }

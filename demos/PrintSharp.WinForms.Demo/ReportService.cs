@@ -7,7 +7,7 @@ using BorderStyle = PrintSharp.Styles.BorderStyle;
 
 namespace PrintSharp.WinForms.Demo;
 
-public enum ReportKind { Code, GridTemplate, HotelReceipt, HotelInvoice, DataSet, AutomaticPagination, Multilingual }
+public enum ReportKind { Code, GridTemplate, HotelReceipt, HotelInvoice, DataSet, AutomaticPagination, Multilingual, Grouped, Subreports }
 
 public static class ReportService
 {
@@ -27,6 +27,8 @@ public static class ReportService
             ReportKind.DataSet => BuildDataSetTemplate(records),
             ReportKind.AutomaticPagination => AutomaticPaginationReport.Build(records),
             ReportKind.Multilingual => MultilingualReport.Build(records),
+            ReportKind.Grouped => StructuredReports.Grouped(records),
+            ReportKind.Subreports => StructuredReports.WithSubreports(records),
             _ => BuildTemplate(kind, records)
         };
     }

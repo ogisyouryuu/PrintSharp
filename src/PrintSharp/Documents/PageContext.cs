@@ -15,4 +15,10 @@ public sealed record PageContext
     public required int BodyRowOffset { get; init; }
     /// <summary>本页的明细网格行数。</summary>
     public required int BodyRowCount { get; init; }
+
+    /// <summary>このページに含まれる各グループ本体の範囲です。</summary>
+    public IReadOnlyList<PageGroupRange> GroupRanges { get; init; } = [];
+
+    internal int RepeatedBodyHeaderRows { get; init; }
+    internal IReadOnlyList<(int Start, int End)>? DetailRows { get; init; }
 }

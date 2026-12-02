@@ -14,7 +14,7 @@ internal static partial class FormulaEvaluator
 
     public static Document Resolve(Document source)
     {
-        if (!source.Pages.Any(p => p.Cells.Any(c => c.Type == CellType.Formula && c.Value is not FormulaValue))) return source;
+        if (!source.Pages.Any(p => p.Cells.Any(c => c.Type == CellType.Formula && c.Value is not (FormulaValue or PageValue or GroupSum)))) return source;
         var result = new Document { Metadata = source.Metadata with { }, Culture = source.Culture };
         result.Pages.Clear();
         foreach (var page in source.Pages)
@@ -61,7 +61,15 @@ internal static partial class FormulaEvaluator
                 catch (Exception error) when (error is OverflowException or FormatException) { return false; }
                 finally { visiting.Remove(cell); }
             }
-            var target = new Page(page.Name, page.PageNumber) { Settings = page.Settings, Pagination = page.Pagination };
+            var target = new Page(page.Name, page.PageNumber)
+            {
+                Settings = page.Settings, Pagination = page.Pagination, Context = page.Context,
+                UsePointRowHeights = page.UsePointRowHeights,
+                ProjectedDrawings = page.ProjectedDrawings
+            };
+            foreach (var drawing in page.Drawings) target.Drawings.Add(drawing);
+            target.PageBreaks.UnionWith(page.PageBreaks);
+            target.Bands.AddRange(page.Bands);
             foreach (var row in page.Rows) target.Rows.Add(row);
             foreach (var column in page.Columns) target.Columns.Add(column);
             foreach (var cell in page.Cells)

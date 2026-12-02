@@ -14,6 +14,39 @@ namespace PrintSharp.WinForms.Demo;
 
 internal static class SmokeTest
 {
+    private static void ValidateGreedyPagination(PrintSharp.Layout.CalculatedDocumentLayout layout)
+    {
+        foreach (var page in layout.Pages.SkipLast(1))
+        {
+            var context = page.Page.Context!;
+            int nextRow = context.SourcePage.Pagination!.HeaderRowCount + context.BodyRowOffset + context.BodyRowCount;
+            float nextHeight = context.SourcePage.Rows.FirstOrDefault(r => r.Index == nextRow)?.Height
+                ?? context.SourcePage.Settings.DefaultRowHeight;
+            float remaining = page.TotalHeight - page.Page.Settings.Margins.Top - page.Page.Settings.Margins.Bottom - page.ContentHeight;
+            if (remaining + 0.01f >= nextHeight)
+                throw new InvalidOperationException("次の明細行を配置できるのに改ページしています。");
+        }
+    }
+
+    private static void ValidateStructuredReport(ReportKind kind, PrintSharp.Documents.Document document, List<StayRecord> data)
+    {
+        var cells = document.Pages.SelectMany(p => p.Cells).ToArray();
+        if (kind == ReportKind.Grouped)
+        {
+            var subtotalCells = cells.Where(c => Equals(c.Value, "グループ小計")).ToArray();
+            if (subtotalCells.Length != data.Select(r => r.Nights).Distinct().Count())
+                throw new InvalidOperationException("グループ小計の行数が一致しません。");
+            if (!document.Pages.SelectMany(p => p.Context!.GroupRanges).GroupBy(g => g.GroupIndex).Any(g => g.Count() > 1))
+                throw new InvalidOperationException("複数ページにまたがるグループがありません。");
+        }
+        else
+        {
+            if (cells.Count(c => Equals(c.Value, "宿泊料金明細")) != data.Count(r => r.Nights > 1) ||
+                cells.Count(c => Equals(c.Value, "うち宿泊基本料")) != data.Count(r => r.Nights > 1))
+                throw new InvalidOperationException("子レポートまたは入れ子の明細数が一致しません。");
+        }
+    }
+
     public static void Run(string directory)
     {
         Directory.CreateDirectory(directory);
@@ -33,22 +66,20 @@ internal static class SmokeTest
                 .Where(c => c.Column == 0 && c.ColumnSpan == 1)
                 .Select(c => Convert.ToString(c.Value))
                 .Where(s => int.TryParse(s, out _)).Select(s => int.Parse(s!)).ToArray();
-            if (!printedNumbers.SequenceEqual(Enumerable.Range(1, 100)))
+            var expectedNumbers = kind == ReportKind.Grouped
+                ? data.OrderBy(r => r.Nights).Select(r => r.Number)
+                : data.Select(r => r.Number);
+            if (!printedNumbers.SequenceEqual(expectedNumbers))
                 throw new InvalidOperationException("明細の欠落または重複があります。");
             var layout = PrintSharp.Layout.GridLayoutEngine.Instance.CalculateDocument(document);
             if (layout.Pages.Any(p => p.ContentHeight + p.Page.Settings.Margins.Top + p.Page.Settings.Margins.Bottom > p.TotalHeight + 0.01f ||
                 p.Cells.Any(c => c.Bounds.Right > p.TotalWidth - p.Page.Settings.Margins.Right + 0.01f)))
                 throw new InvalidOperationException("明細が A4 の印刷領域を超えています。");
-            foreach (var page in layout.Pages.SkipLast(1))
-            {
-                var context = page.Page.Context!;
-                int nextRow = context.SourcePage.Pagination!.HeaderRowCount + context.BodyRowOffset + context.BodyRowCount;
-                float nextHeight = context.SourcePage.Rows.FirstOrDefault(r => r.Index == nextRow)?.Height
-                    ?? context.SourcePage.Settings.DefaultRowHeight;
-                float remaining = page.TotalHeight - page.Page.Settings.Margins.Top - page.Page.Settings.Margins.Bottom - page.ContentHeight;
-                if (remaining + 0.01f >= nextHeight)
-                    throw new InvalidOperationException("次の明細行を配置できるのに改ページしています。");
-            }
+            if (kind is ReportKind.Grouped or ReportKind.Subreports)
+                ValidateStructuredReport(kind, document, data);
+            else
+                ValidateGreedyPagination(layout);
+
             if (kind == ReportKind.AutomaticPagination)
             {
                 foreach (var page in document.Pages)
@@ -80,7 +111,10 @@ internal static class SmokeTest
             using var workbook = new XLWorkbook(excelPath);
             if (workbook.Worksheets.Count != expected) throw new InvalidOperationException("Excel シート数が一致しません。");
             using var pdf = logical.ToPdfDocument();
-            if (pdf.PageCount != expected) throw new InvalidOperationException("PDF ページ数が一致しません。");
+            bool fromTemplate = kind is ReportKind.GridTemplate or ReportKind.HotelReceipt or ReportKind.HotelInvoice or ReportKind.DataSet;
+            // Excel テンプレート由来の行高は PDF・画像で元のポイント値に戻します。
+            if (pdf.PageCount <= 0 || (!fromTemplate && pdf.PageCount != expected))
+                throw new InvalidOperationException($"PDF ページ数が一致しません: {kind}。");
             pdf.Save(Path.Combine(directory, $"{kind}.pdf"));
             string htmlPath = Path.Combine(directory, $"{kind}.html");
             logical.SaveAsHtml(htmlPath);
@@ -90,7 +124,7 @@ internal static class SmokeTest
             foreach (string extension in new[] { "png", "webp" })
             {
                 var paths = logical.SavePageImages(Path.Combine(directory, $"{kind}.{extension}"));
-                if (paths.Count != expected)
+                if (paths.Count != pdf.PageCount)
                     throw new InvalidOperationException($"{extension} の画像数が一致しません。");
             }
             string docxPath = Path.Combine(directory, $"{kind}.docx");

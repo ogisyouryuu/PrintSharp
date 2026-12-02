@@ -57,15 +57,24 @@ public sealed class ExcelTemplate<TData>
     /// <param name="data">テンプレート データ。</param>
     /// <param name="options">このレンダリングに使用するオプション。省略時は読み込み時のオプションを使用します。</param>
     /// <returns>レンダリングされたドキュメント。</returns>
-    public Document Render(TData data, ExcelRenderOptions? options = null)
+    public Document Render(TData data, ExcelRenderOptions? options) => Render(data, options, hooks: null);
+
+    /// <summary>繰り返し行にバインド後の処理を適用してレンダリングします。</summary>
+    public Document Render(TData data, ExcelRenderOptions? options = null, Action<TemplateHooks>? hooks = null)
     {
+        TemplateHooks? configuredHooks = null;
+        if (hooks is not null)
+        {
+            configuredHooks = new TemplateHooks();
+            hooks(configuredHooks);
+        }
         if (options is not null && options != _options)
         {
             using var stream = new MemoryStream(_templateBytes, writable: false);
             var compiledTemplate = _parser.CompileTemplate(stream, options);
-            return _parser.Render(compiledTemplate, data, options);
+            return _parser.Render(compiledTemplate, data, options, configuredHooks);
         }
 
-        return _parser.Render(_compiledTemplate, data, _options);
+        return _parser.Render(_compiledTemplate, data, _options, configuredHooks);
     }
 }

@@ -55,6 +55,8 @@ public sealed class PrintDocumentRenderer
             {
                 foreach (var cell in pageLayout.Cells)
                     DrawCell(graphics, cell, options);
+                foreach (var drawing in pageLayout.Drawings)
+                    DrawOverlay(graphics, drawing, options.PointsPerLogicalUnit);
             }
             finally
             {
@@ -134,6 +136,46 @@ public sealed class PrintDocumentRenderer
 
     private static Color ToColor(ColorSpec color) => Color.FromArgb(color.A, color.R, color.G, color.B);
 
+    private static void DrawOverlay(Graphics graphics, CalculatedGridDrawing drawing, float scale)
+    {
+        var state = graphics.Save();
+        try
+        {
+            RectangleF Scale(LayoutRect rect) => new(rect.X * scale, rect.Y * scale, rect.Width * scale, rect.Height * scale);
+            if (drawing.Clip is { } clip) graphics.SetClip(Scale(clip), CombineMode.Intersect);
+            if (drawing.Kind == GridDrawingKind.Line)
+            {
+                DrawBorder(graphics, drawing.X1 * scale, drawing.Y1 * scale, drawing.X2 * scale, drawing.Y2 * scale,
+                    drawing.Stroke, scale, doubleDiagonal: true);
+                return;
+            }
+
+            var rect = Scale(drawing.Bounds);
+            bool oval = drawing.Kind == GridDrawingKind.Ellipse;
+            if (drawing.Fill is { } fill)
+            {
+                using var brush = new SolidBrush(ToColor(fill));
+                if (oval) graphics.FillEllipse(brush, rect);
+                else graphics.FillRectangle(brush, rect);
+            }
+            if (drawing.Stroke is not { Style: not CoreBorderStyle.None } stroke) return;
+            using var pen = CreatePen(stroke, scale);
+            Stroke(rect);
+            if (stroke.Style == CoreBorderStyle.Double && rect.Width > 3 && rect.Height > 3)
+                Stroke(RectangleF.Inflate(rect, -1.5f, -1.5f));
+
+            void Stroke(RectangleF bounds)
+            {
+                if (oval) graphics.DrawEllipse(pen, bounds);
+                else graphics.DrawRectangle(pen, bounds.X, bounds.Y, bounds.Width, bounds.Height);
+            }
+        }
+        finally
+        {
+            graphics.Restore(state);
+        }
+    }
+
     private static void DrawBorders(Graphics graphics, RectangleF rect, BorderSpec? border, float scale)
     {
         if (border is null) return;
@@ -144,9 +186,24 @@ public sealed class PrintDocumentRenderer
         DrawBorder(graphics, rect.Left, rect.Top, rect.Right, rect.Bottom, border.Diagonal, scale);
     }
 
-    private static void DrawBorder(Graphics graphics, float x1, float y1, float x2, float y2, BorderLine? line, float scale)
+    private static void DrawBorder(Graphics graphics, float x1, float y1, float x2, float y2,
+        BorderLine? line, float scale, bool doubleDiagonal = false)
     {
         if (line is null || line.Style == CoreBorderStyle.None) return;
+        using var pen = CreatePen(line, scale);
+        graphics.DrawLine(pen, x1, y1, x2, y2);
+        if (line.Style == CoreBorderStyle.Double)
+        {
+            const float inset = 1.5f;
+            if (Math.Abs(y2 - y1) < 0.001f)
+                graphics.DrawLine(pen, x1, y1 + inset, x2, y2 + inset);
+            else if (doubleDiagonal || Math.Abs(x2 - x1) < 0.001f)
+                graphics.DrawLine(pen, x1 + inset, y1, x2 + inset, y2);
+        }
+    }
+
+    private static Pen CreatePen(BorderLine line, float scale)
+    {
         float width = line.Width > 0 ? line.Width * scale : line.Style switch
         {
             CoreBorderStyle.Medium => 1.5f,
@@ -160,16 +217,7 @@ public sealed class PrintDocumentRenderer
             CoreBorderStyle.Dotted => DashStyle.Dot,
             _ => DashStyle.Solid
         };
-        using var pen = new Pen(line.Color is { } color ? ToColor(color) : Color.Black, width) { DashStyle = dashStyle };
-        graphics.DrawLine(pen, x1, y1, x2, y2);
-        if (line.Style == CoreBorderStyle.Double)
-        {
-            const float inset = 1.5f;
-            if (Math.Abs(y2 - y1) < 0.001f)
-                graphics.DrawLine(pen, x1, y1 + inset, x2, y2 + inset);
-            else if (Math.Abs(x2 - x1) < 0.001f)
-                graphics.DrawLine(pen, x1 + inset, y1, x2 + inset, y2);
-        }
+        return new Pen(line.Color is { } color ? ToColor(color) : Color.Black, width) { DashStyle = dashStyle };
     }
 }
 

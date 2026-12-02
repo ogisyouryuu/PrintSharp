@@ -12,6 +12,15 @@ public sealed class Page
     private readonly List<Row> _rows = [];
     private readonly List<Column> _columns = [];
     private readonly List<Cell> _cells = [];
+    internal SortedSet<int> PageBreaks { get; } = [];
+    internal List<RowBand> Bands { get; } = [];
+    internal int SubreportDepth { get; init; }
+    internal bool UsePointRowHeights { get; init; }
+    internal IReadOnlyList<PrintSharp.Layout.CalculatedGridDrawing>? ProjectedDrawings { get; set; }
+
+    /// <summary>グリッドにアンカーしてセルの上に描画する要素です。</summary>
+    public IList<GridDrawing> Drawings { get; } = new List<GridDrawing>();
+    internal int? SubreportColumnCount { get; init; }
 
     /// <summary>
     /// 获取或设置页码（从 1 开始）。

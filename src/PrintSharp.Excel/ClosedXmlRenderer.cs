@@ -151,17 +151,23 @@ public sealed class ClosedXmlRenderer
             ? XLPageOrientation.Landscape
             : XLPageOrientation.Portrait;
 
-        if (page.Context?.SourcePage.Pagination is not null)
+        if (page.Context is not null && (page.Context.SourcePage.Pagination is not null || page.PageBreaks.Count != 0))
         {
             var margins = page.Settings.Margins;
             ws.PageSetup.Margins.Left = margins.Left / 72d;
             ws.PageSetup.Margins.Right = margins.Right / 72d;
             ws.PageSetup.Margins.Top = margins.Top / 72d;
             ws.PageSetup.Margins.Bottom = margins.Bottom / 72d;
-            ws.PageSetup.PagesWide = 1;
-            ws.PageSetup.PagesTall = options.ReportLayout == ExcelReportLayout.SingleSheet ? 0 : 1;
+            if (page.PageBreaks.Count > 0)
+                ws.PageSetup.Scale = 100;
+            else
+            {
+                ws.PageSetup.PagesWide = 1;
+                ws.PageSetup.PagesTall = options.ReportLayout == ExcelReportLayout.SingleSheet ? 0 : 1;
+            }
             if (options.ReportLayout == ExcelReportLayout.SingleSheet && page.Pagination is { } pagination)
             {
+                foreach (int row in page.PageBreaks) ws.PageSetup.AddHorizontalPageBreak(row);
                 if (pagination.HeaderRowCount > 0)
                 {
                     ws.PageSetup.SetRowsToRepeatAtTop(1, pagination.HeaderRowCount);
@@ -192,7 +198,8 @@ public sealed class ClosedXmlRenderer
             var xlRow = ws.Row(row.Index + 1);
             if (row.Height > 0)
             {
-                xlRow.Height = Math.Max(1.0, row.Height * options.RowHeightScale);
+                float scale = page.UsePointRowHeights ? row.PointHeightScale : options.RowHeightScale;
+                xlRow.Height = Math.Max(1.0, row.Height * scale);
             }
             if (row.IsHidden)
             {

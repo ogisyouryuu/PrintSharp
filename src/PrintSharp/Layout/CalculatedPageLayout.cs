@@ -40,6 +40,9 @@ public sealed class CalculatedPageLayout
     /// </summary>
     public IReadOnlyList<CalculatedCellLayout> Cells { get; }
 
+    /// <summary>セルの上に描画する図形です。</summary>
+    public IReadOnlyList<CalculatedGridDrawing> Drawings { get; internal init; } = [];
+
     /// <summary>
     /// 初始化 <see cref="CalculatedPageLayout"/> 类的新实例。
     /// </summary>

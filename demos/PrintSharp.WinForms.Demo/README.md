@@ -31,6 +31,8 @@ dotnet run --project demos/PrintSharp.WinForms.Demo
 | DataSet 数据绑定 | `DataSet.xlsx`；`DataSet` 中的 `Report` 与 `Items` 两张表，默认每页 32 行 | 4 |
 | 自动分页报表（不同明细行高） | 独立 `AutomaticPaginationReport`；24/36 点明细行高，由库自动换页 | 5 |
 | 混合语言备注（中日韩阿拉伯文） | 独立 `MultilingualReport`；每条备注 78 点，使用随包携带的 Noto 字体 | 13 |
+| 按住宿晚数分组与小计 | `StructuredReports.Grouped`；连续键分组、跨页重复组头、分组小计 | 自动 |
+| 子报表（住宿收费明细） | `StructuredReports.WithSubreports`；每条住宿下方展开收费明细及二级费用内訳 | 自动 |
 
 每个物理页对应一个 Excel 工作表、一页 PDF、一页 HTML 和一页打印预览。酒店单据演示一张多页单据，包含抬头、编号、宿泊期间、全单金额、明细、每页小计、含税金额、内消费税和支付信息。总金额在各页重复显示，不能将这些总金额再次相加。所有酒店、客户、登记号码和银行信息均为虚构样例。
 
@@ -68,14 +70,21 @@ PrintSharp 库根据 A4 纵向高度自动分页：扣除上下各 24 点余白�
 
 ## 代码入口
 
-- `MainForm.cs`：表格绑定、七种示例选择、文件导出、PrintPreviewControl 和 PrintDocument 生命周期。
+- `MainForm.cs`：表格绑定、九种示例选择、文件导出、PrintPreviewControl 和 PrintDocument 生命周期。
 - `MicroserviceDemoClient.cs`：生成微服务模板、发送 multipart 请求并接收 PDF / Excel 文件。
 - `StayRecord.cs`：100 行数据模型和展示值。
 - `ReportService.cs`：报表区域声明、POCO 与 DataSet 模板绑定、分页后小计。
 - `AutomaticPaginationReport.cs`：独立的不同明细行高自动分页示例。
 - `MultilingualReport.cs`：独立的混合语言 Memo 报表；共享样例位于 `../Shared/MultilingualSamples.cs`。
+- `StructuredReports.cs` 提供分组和嵌套子报表的 Fluent 示例。
 - `TemplateFactory.cs`：缺失模板的生成示例，包含 DataSet 模板。
 - `Program.cs`：应用启动和冒烟验证入口；PDF 使用 PrintSharp.Pdf 随包携带的 Noto 字体，不再需要 TTC 转换或 PDFsharp 字体注册。
+
+## 分组和子报表
+
+选择「8. 按住宿晚数分组与小计」查看 `BodyGrouped`。示例按晚数排序后传入记录，在组头展示晚数，在组尾使用 `SumGroupColumn`。每个分组从新页开始，跨页时重复组头。容纳完整分组的 Excel 工作表使用公式，跨工作表的分组小计使用计算值。
+
+选择「9. 子报表（住宿收费明细）」查看 `BodySubreport`。多晚住宿展开每晚收费，第一晚再嵌套一层费用内訳。单晚住宿没有子记录，采用 `Hide` 收起；`KeepWithParent` 将父记录和子报表开头放在同页。两种示例的代码都在 `StructuredReports.cs`，使用同一套导出和打印预览按钮。
 
 ## 验证
 
@@ -84,5 +93,5 @@ dotnet run --project demos/PrintSharp.WinForms.Demo -- --smoke-test C:/Temp/Prin
 dotnet test PrintSharp.slnx
 ```
 
-冒烟验证实例化主窗体，并对七种示例检查 100 行编号连续且无遗漏、模板占位符全部替换、扣除余白后的 A4 布局边界、非末页剩余高度不足以放下下一条明细的实际行高、Excel 工作表数与 PDF 页数一致。自动分页示例还验证不同明细行高、每页条数、页码和每页小计；混合语言示例验证全部 Memo 分页后的内容与顺序保持一致。在可用打印机驱动存在时，还通过 PreviewPrintController 实际生成所有预览页并核对页数，不发送打印任务。输出目录包含 Excel、PDF、首页预览 PNG 和完成标记；无打印机驱动时跳过预览验证。
+冒烟验证实例化主窗体，逐个检查九种示例的明细顺序和完整性、模板绑定、A4 布局边界以及各格式的页数。代码定义的报表会核对 Excel 与 PDF 页数。模板报表的 PDF 和图片使用模板原始磅值行高，因此会单独核对这两种输出的页数。分组和子报表示例还会检查跨页分组、分组小计行和嵌套明细。可用打印机驱动存在时，通过 PreviewPrintController 生成预览页并核对页数。
 每种示例也会生成 HTML、PNG、无损 WebP 和 DOCX。冒烟测试会核对 HTML 页数、两种图片的文件数，以及 DOCX 的表格数和 Open XML 结构。

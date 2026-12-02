@@ -30,7 +30,7 @@ public sealed class MainForm : Form
         MinimumSize = new Size(1000, 650);
         Font = new Font("Microsoft YaHei UI", 9);
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8), WrapContents = true };
-        _report.Items.AddRange(["1. 代码生成宿泊列表", "2. Excel 模板套用列表", "3. 日本酒店领收书（模板）", "4. 日本酒店请求书（模板）", "5. DataSet 数据绑定", "6. 自动分页报表（不同明细行高）", "7. 混合语言备注（中日韩阿拉伯文）"]);
+        _report.Items.AddRange(["1. 代码生成宿泊列表", "2. Excel 模板套用列表", "3. 日本酒店领收书（模板）", "4. 日本酒店请求书（模板）", "5. DataSet 数据绑定", "6. 自动分页报表（不同明细行高）", "7. 混合语言备注（中日韩阿拉伯文）", "8. 按住宿晚数分组与小计", "9. 子报表（住宿收费明细）"]);
         _report.SelectedIndex = 0;
         tools.Controls.Add(_report);
         AddButton(tools, "导出 Excel", () => Export("xlsx", "Excel 工作簿", (document, path) => document.SaveAsExcel(path)));

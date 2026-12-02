@@ -89,6 +89,13 @@ public sealed class SkiaPdfRenderer
             var backgroundPage = new DisplayPage(1, width, height, background.Commands.AsReadOnly());
             new PreviewDocument([backgroundPage], background.Resources, pdfMetadata).DrawPage(canvas, backgroundPage);
             foreach (var cell in page.Cells) DrawCellText(canvas, cell, scale, options);
+            if (page.Drawings.Count != 0)
+            {
+                var overlay = new DisplayListBuilder(new(), new());
+                DrawOverlays(overlay, page.Drawings, scale);
+                var overlayPage = new DisplayPage(1, width, height, overlay.Commands.AsReadOnly());
+                new PreviewDocument([overlayPage], overlay.Resources, pdfMetadata).DrawPage(canvas, overlayPage);
+            }
             pdf.EndPage();
             pages.Add(new(width, height));
         }
@@ -140,6 +147,7 @@ public sealed class SkiaPdfRenderer
                 textRenderer.AppendText(builder, text, style, content, scale);
                 textRegions.Add(new(text, content.X, content.Y, content.Width, content.Height) { Boxes = builder.TextBoxes?.AsReadOnly() });
             }
+            DrawOverlays(builder, page.Drawings, scale);
             pages.Add(new(pages.Count + 1, MathF.Round(width * 100) / 100, MathF.Round(height * 100) / 100, builder.Commands.AsReadOnly()) { TextRegions = textRegions.AsReadOnly() });
         }
         var metadata = SKDocumentPdfMetadata.Default;
@@ -151,6 +159,94 @@ public sealed class SkiaPdfRenderer
         metadata.RasterDpi = 7200;
         return new(pages.AsReadOnly(), new System.Collections.ObjectModel.ReadOnlyDictionary<string, DisplayResource>(resources), metadata);
     }
+
+    private static void DrawOverlays(DisplayListBuilder builder, IReadOnlyList<CalculatedGridDrawing> drawings, float scale)
+    {
+        foreach (var drawing in drawings)
+        {
+            if (drawing.Clip is { } clip)
+            {
+                builder.Add(new("save"));
+                builder.Add(new("clipRect") { Values = [clip.X * scale, clip.Y * scale, clip.Width * scale, clip.Height * scale] });
+            }
+
+            if (drawing.Kind == GridDrawingKind.Line)
+            {
+                DrawBorder(builder, drawing.X1 * scale, drawing.Y1 * scale, drawing.X2 * scale, drawing.Y2 * scale,
+                    drawing.Stroke, scale);
+            }
+            else
+            {
+                AppendShape(builder, drawing, scale);
+            }
+
+            if (drawing.Clip is not null) builder.Add(new("restore"));
+        }
+    }
+
+    private static void AppendShape(DisplayListBuilder builder, CalculatedGridDrawing drawing, float scale)
+    {
+        // 既存のプレビュー形式で塗りと曲線を送るため、図形だけを透明画像に変換します。
+        var bounds = drawing.Bounds;
+        var shape = SKRect.Create(bounds.X * scale, bounds.Y * scale, bounds.Width * scale, bounds.Height * scale);
+        if (shape.IsEmpty) return;
+        var stroke = drawing.Stroke is { Style: not BorderStyle.None } outline ? outline : null;
+        if (stroke is null && drawing.Fill is null) return;
+        float width = stroke is null ? 0 : StrokeWidth(stroke, scale);
+        var imageBounds = shape;
+        imageBounds.Inflate(width + 1, width + 1);
+        if (drawing.Clip is { } clip)
+            imageBounds.Intersect(SKRect.Create(clip.X * scale, clip.Y * scale, clip.Width * scale, clip.Height * scale));
+        if (imageBounds.IsEmpty) return;
+        float density = Math.Min(3, 4096 / Math.Max(imageBounds.Width, imageBounds.Height));
+        using var bitmap = new SKBitmap((int)Math.Ceiling(imageBounds.Width * density),
+            (int)Math.Ceiling(imageBounds.Height * density), SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+        canvas.Scale(bitmap.Width / imageBounds.Width, bitmap.Height / imageBounds.Height);
+        canvas.Translate(-imageBounds.Left, -imageBounds.Top);
+        using var paint = new SKPaint { IsAntialias = true };
+        if (drawing.Fill is { } fill)
+        {
+            paint.Color = ToColor(fill);
+            Draw(shape);
+        }
+        if (stroke is not null)
+        {
+            paint.Color = ToColor(stroke.Color ?? ColorSpec.Black);
+            paint.Style = SKPaintStyle.Stroke;
+            paint.StrokeWidth = width;
+            using var dash = StrokeDash(stroke, width) is { } intervals ? SKPathEffect.CreateDash(intervals, 0) : null;
+            paint.PathEffect = dash;
+            Draw(shape);
+            if (stroke.Style == BorderStyle.Double && shape.Width > 3 && shape.Height > 3)
+            {
+                shape.Inflate(-1.5f, -1.5f);
+                Draw(shape);
+            }
+        }
+        canvas.Flush();
+        using var image = SKImage.FromBitmap(bitmap);
+        builder.DrawImage(image, imageBounds, paint);
+
+        void Draw(SKRect rect)
+        {
+            if (drawing.Kind == GridDrawingKind.Ellipse) canvas.DrawOval(rect, paint);
+            else canvas.DrawRect(rect, paint);
+        }
+    }
+
+    private static float StrokeWidth(BorderLine line, float scale) => line.Width > 0 ? line.Width * scale : line.Style switch
+    {
+        BorderStyle.Medium => 1.5f, BorderStyle.Thick => 2.5f, BorderStyle.Hair => 0.25f, _ => 0.75f
+    };
+
+    private static float[]? StrokeDash(BorderLine line, float width) => line.Style switch
+    {
+        BorderStyle.Dashed => [3 * width, width],
+        BorderStyle.Dotted => [width, 2 * width],
+        _ => null
+    };
 
     private static void DrawCellBackground(DisplayListBuilder canvas, CalculatedCellLayout layout, float scale)
     {
@@ -241,10 +337,7 @@ public sealed class SkiaPdfRenderer
     private static void DrawBorder(DisplayListBuilder canvas, float x1, float y1, float x2, float y2, BorderLine? line, float scale)
     {
         if (line is null || line.Style == BorderStyle.None) return;
-        float width = line.Width > 0 ? line.Width * scale : line.Style switch
-        {
-            BorderStyle.Medium => 1.5f, BorderStyle.Thick => 2.5f, BorderStyle.Hair => 0.25f, _ => 0.75f
-        };
+        float width = StrokeWidth(line, scale);
         using var paint = new SKPaint
         {
             Color = line.Color is { } color ? ToColor(color) : SKColors.Black,
@@ -252,13 +345,7 @@ public sealed class SkiaPdfRenderer
             StrokeWidth = width,
             IsAntialias = true
         };
-        float[]? dash = line.Style switch
-        {
-            BorderStyle.Dashed => [3 * width, width],
-            BorderStyle.Dotted => [width, 2 * width],
-            _ => null
-        };
-        canvas.DrawLine(x1, y1, x2, y2, paint, dash);
+        canvas.DrawLine(x1, y1, x2, y2, paint, StrokeDash(line, width));
         if (line.Style != BorderStyle.Double) return;
         // 互換性のため、二本目の罫線は従来と同じ 1.5 ポイントずらします。
         const float inset = 1.5f;

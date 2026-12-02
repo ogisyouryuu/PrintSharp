@@ -235,7 +235,8 @@ public sealed partial class ExcelTemplateParser
         return CompileTemplate(Parse(templateStream, options));
     }
 
-    internal Document Render(CompiledTemplate compiledTemplate, object? data, ExcelRenderOptions? options = null)
+    internal Document Render(CompiledTemplate compiledTemplate, object? data, ExcelRenderOptions? options = null,
+        TemplateHooks? hooks = null)
     {
         if (data is null) return compiledTemplate.Document;
 
@@ -247,7 +248,7 @@ public sealed partial class ExcelTemplateParser
 
         foreach (var compiledPage in compiledTemplate.Pages)
         {
-            var renderedPage = RenderPageData(compiledPage, data);
+            var renderedPage = RenderPageData(compiledPage, data, hooks);
             renderedDoc.Pages.Add(renderedPage);
         }
 
@@ -258,8 +259,19 @@ public sealed partial class ExcelTemplateParser
     /// 绑定完整数据集合并启用自动报表分页。每个工作表须包含一行集合明细，之前/之后的行分别作为重复页头/页尾。
     /// </summary>
     public Document RenderReport(string templatePath, object data, PageSettings settings,
-        string collectionName = "Items", ExcelRenderOptions? options = null)
+        string collectionName, ExcelRenderOptions? options)
+        => RenderReport(templatePath, data, settings, collectionName, options, hooks: null);
+
+    /// <summary>明細を展開し、行フックを適用してから自動ページ分割を設定します。</summary>
+    public Document RenderReport(string templatePath, object data, PageSettings settings,
+        string collectionName = "Items", ExcelRenderOptions? options = null, Action<TemplateHooks>? hooks = null)
     {
+        TemplateHooks? configuredHooks = null;
+        if (hooks is not null)
+        {
+            configuredHooks = new TemplateHooks();
+            hooks(configuredHooks);
+        }
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentException.ThrowIfNullOrWhiteSpace(collectionName);
@@ -276,9 +288,13 @@ public sealed partial class ExcelTemplateParser
             int row = repeated[0].Row;
             if (page.Page.Cells.Any(c => c.Row <= row && c.Row + c.RowSpan > row && c.RowSpan > 1))
                 throw new InvalidOperationException("A report template's repeating row cannot participate in a vertical merged cell.");
-            definitions.Add(new PaginationSettings { HeaderRowCount = row, FooterRowCount = page.MaxRow - row });
+            definitions.Add(new PaginationSettings
+            {
+                HeaderRowCount = row - page.Rows.Count(r => r.Key < row && IsPageBreakRow(r.Value)),
+                FooterRowCount = page.MaxRow - row - page.Rows.Count(r => r.Key > row && IsPageBreakRow(r.Value))
+            });
         }
-        var document = Render(compiled, data, options);
+        var document = Render(compiled, data, options, configuredHooks);
         for (int i = 0; i < document.Pages.Count; i++)
         {
             document.Pages[i].Settings = settings;
@@ -363,12 +379,16 @@ public sealed partial class ExcelTemplateParser
         return new CompiledCell(cell, singleBinding, singleCollectionRootBinding, singleItemBinding, parts);
     }
 
-    private Page RenderPageData(CompiledPage compiledPage, object data)
+    private static bool IsPageBreakRow(IReadOnlyList<CompiledCell> cells)
+        => cells.Any(c => c.Cell.Value is string text && text.Trim() == "{{#PageBreak}}");
+
+    private Page RenderPageData(CompiledPage compiledPage, object data, TemplateHooks? hooks)
     {
         var templatePage = compiledPage.Page;
         var newPage = new Page(templatePage.Name, templatePage.PageNumber)
         {
-            Settings = templatePage.Settings
+            Settings = templatePage.Settings,
+            UsePointRowHeights = hooks?.HasCallbacks == true || compiledPage.Rows.Values.Any(IsPageBreakRow)
         };
 
         // 复制列定义
@@ -399,6 +419,16 @@ public sealed partial class ExcelTemplateParser
                 continue;
             }
 
+            if (IsPageBreakRow(cellsInRow))
+            {
+                if (cellsInRow.Any(c => c.Cell.Value is not (null or "") &&
+                    (c.Cell.Value is not string text || text.Trim() != "{{#PageBreak}}")) ||
+                    HasVerticalMerge(r))
+                    throw new InvalidOperationException("A page break marker occupies a row without other content or vertical merges.");
+                newPage.PageBreaks.Add(targetRow);
+                continue;
+            }
+
             float rowHeight = templateRow?.Height ?? templatePage.Settings.DefaultRowHeight;
             float pointHeightScale = templateRow?.PointHeightScale ?? 1f;
             // 检查该行是否包含集合重复占位符（例如包含 "Items.Name" 且 data 中具有 Items 集合）
@@ -406,15 +436,34 @@ public sealed partial class ExcelTemplateParser
             if (collectionRef is not null)
             {
                 var (collectionName, items) = collectionRef.Value;
-                foreach (var item in items)
+                if (hooks?.HasCallbacks == true)
                 {
-                    newPage.Rows.Add(new Row(targetRow, rowHeight) { PointHeightScale = pointHeightScale });
-                    foreach (var compiledCell in cellsInRow)
+                    var entries = items.ToArray();
+                    for (int index = 0; index < entries.Length; index++)
                     {
-                        var boundCell = BindCellWithItemContext(compiledCell, targetRow, item, collectionName, data);
-                        newPage.SetCell(boundCell);
+                        var item = entries[index];
+                        var cells = cellsInRow.Select(c => BindCellWithItemContext(c, targetRow, item, collectionName, data)).ToArray();
+                        var row = new TemplateRowContext(templatePage.Name, collectionName, index, entries.Length, cellsInRow, cells);
+                        hooks.Apply(row, item);
+                        if (row.IsHidden)
+                        {
+                            if (HasVerticalMerge(r))
+                                throw new InvalidOperationException($"Cannot hide a vertically merged row in worksheet '{templatePage.Name}', collection '{collectionName}', item index {index}.");
+                            continue;
+                        }
+                        newPage.Rows.Add(new Row(targetRow++, rowHeight) { PointHeightScale = pointHeightScale });
+                        foreach (var cell in row.Cells) newPage.Cells.Add(cell);
                     }
-                    targetRow++;
+                }
+                else
+                {
+                    foreach (var item in items)
+                    {
+                        newPage.Rows.Add(new Row(targetRow, rowHeight) { PointHeightScale = pointHeightScale });
+                        foreach (var compiledCell in cellsInRow)
+                            newPage.Cells.Add(BindCellWithItemContext(compiledCell, targetRow, item, collectionName, data));
+                        targetRow++;
+                    }
                 }
             }
             else
@@ -425,13 +474,16 @@ public sealed partial class ExcelTemplateParser
                 foreach (var compiledCell in cellsInRow)
                 {
                     var boundCell = BindCellGeneral(compiledCell, targetRow, data);
-                    newPage.SetCell(boundCell);
+                    newPage.Cells.Add(boundCell);
                 }
                 targetRow++;
             }
         }
 
         return newPage;
+
+        bool HasVerticalMerge(int row) => templatePage.Cells.Any(c =>
+            c.RowSpan > 1 && c.Row <= row && row < c.Row + c.RowSpan);
     }
 
     private (string CollectionName, IEnumerable<object> Items)? FindCollectionReference(
