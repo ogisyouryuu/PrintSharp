@@ -53,7 +53,8 @@ public sealed class NotoFontRegistry : FontMapper, IDisposable
     };
 
     /// <summary>結合文字を分断せず、各書記素を実際のグリフ収録状況で解決します。</summary>
-    public IEnumerable<(string Text, string Family)> ResolveRuns(string text, string? family, bool bold)
+    public IEnumerable<(string Text, string Family)> ResolveRuns(string text, string? family, bool bold,
+        MissingGlyphBehavior missingGlyphBehavior = MissingGlyphBehavior.Replace, Action<MissingGlyphDiagnostic>? onMissingGlyph = null)
     {
         string preferred = AvailableFamily(family);
         string[] candidates = [preferred, .. _faces.Keys.Select(k => k.Family).Distinct().Where(f => f != preferred)];
@@ -62,18 +63,41 @@ public sealed class NotoFontRegistry : FontMapper, IDisposable
         string? current = null;
         while (elements.MoveNext())
         {
-            string element = elements.GetTextElement();
-            var selected = candidates.FirstOrDefault(candidate => element.EnumerateRunes().All(r =>
-                IsLayoutControl(r) || GetFont(candidate, bold).GetGlyph(r.Value) != 0));
+            string originalElement = elements.GetTextElement();
+            string element = string.Concat(originalElement.EnumerateRunes().Where(r => !IsVariationSelector(r)).Select(r => r.ToString()));
+            if (element.Length == 0) continue;
+            string resolved = element;
+            var selected = FindFamily(resolved, candidates, bold);
+            if (selected is null && missingGlyphBehavior == MissingGlyphBehavior.Throw)
+                throw new InvalidOperationException($"Installed Noto fonts do not cover text element: {originalElement} ({string.Join(", ", originalElement.EnumerateRunes().Select(FormatCodePoint))}).");
             if (selected is null)
-                throw new InvalidOperationException($"Noto fonts do not cover text element: {element}. Install PrintSharp.Fonts.NotoSansCjk (CJK), PrintSharp.Fonts.NotoSansArabic (Arabic), or PrintSharp.Fonts.Noto (all fonts).");
+            {
+                string compatible = element.Normalize(NormalizationForm.FormKC);
+                selected = FindFamily(compatible, candidates, bold);
+                if (selected is not null) resolved = compatible;
+                else
+                {
+                    var cleaned = new StringBuilder();
+                    foreach (var rune in compatible.EnumerateRunes())
+                        if (!IsVariationSelector(rune) && !IsCombiningMark(rune)) cleaned.Append(rune.ToString());
+                    resolved = cleaned.ToString();
+                    selected = resolved.Length > 0 ? FindFamily(resolved, candidates, bold) : preferred;
+                    if (selected is null)
+                    {
+                        resolved = "□";
+                        selected = FindFamily(resolved, candidates, bold) ?? preferred;
+                    }
+                }
+                onMissingGlyph?.Invoke(new(originalElement, string.Join(", ", originalElement.EnumerateRunes().Select(FormatCodePoint)), resolved));
+            }
+            if (resolved.Length == 0) continue;
             if (current != selected && run.Length > 0)
             {
                 yield return (run.ToString(), current!);
                 run.Clear();
             }
             current = selected;
-            run.Append(element);
+            run.Append(resolved);
         }
         if (run.Length > 0) yield return (run.ToString(), current!);
     }
@@ -92,6 +116,16 @@ public sealed class NotoFontRegistry : FontMapper, IDisposable
     }
 
     private SKFont GetFont(string family, bool bold) => _fonts[(family, bold)];
+
+    private string? FindFamily(string text, IEnumerable<string> candidates, bool bold) => candidates.FirstOrDefault(candidate =>
+        text.EnumerateRunes().All(r => IsLayoutControl(r) || IsVariationSelector(r) || GetFont(candidate, bold).GetGlyph(r.Value) != 0));
+
+    private static bool IsCombiningMark(Rune rune) => Rune.GetUnicodeCategory(rune) is
+        UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark;
+
+    private static bool IsVariationSelector(Rune rune) => rune.Value is >= 0xFE00 and <= 0xFE0F or >= 0xE0100 and <= 0xE01EF;
+
+    private static string FormatCodePoint(Rune rune) => $"U+{rune.Value:X4}";
 
     private static bool IsLayoutControl(Rune rune) => Rune.GetUnicodeCategory(rune) is
         UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;

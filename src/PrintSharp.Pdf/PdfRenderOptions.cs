@@ -31,6 +31,12 @@ public sealed record PdfRenderOptions
     /// <summary>任意の文字レンダラー。未指定時は同梱 Noto フォントと HarfBuzz で描画します。</summary>
     public IPdfTextRenderer? TextRenderer { get; init; }
 
+    /// <summary>同梱フォントにない文字の処理方法です。</summary>
+    public MissingGlyphBehavior MissingGlyphBehavior { get; init; } = MissingGlyphBehavior.Replace;
+
+    /// <summary>文字置換時に診断情報を通知します。</summary>
+    public Action<MissingGlyphDiagnostic>? OnMissingGlyph { get; init; }
+
     /// <summary>默认 PDF 渲染选项。</summary>
     public static PdfRenderOptions Default { get; } = new();
 }

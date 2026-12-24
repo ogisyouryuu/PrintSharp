@@ -8,8 +8,25 @@ using Topten.RichTextKit.Utils;
 namespace PrintSharp.Pdf;
 
 /// <summary>同梱 Noto フォントと HarfBuzz を使用してセル内に多言語を描画します。</summary>
-public sealed class NotoPdfTextRenderer(NotoFontRegistry fonts) : IDisplayListTextRenderer
+public sealed class NotoPdfTextRenderer : IDisplayListTextRenderer
 {
+    private readonly NotoFontRegistry fonts;
+    private readonly MissingGlyphBehavior missingGlyphBehavior;
+    private readonly Action<MissingGlyphDiagnostic>? onMissingGlyph;
+
+    /// <summary>フォント、不足文字の処理方法、任意の診断コールバックを指定します。</summary>
+    public NotoPdfTextRenderer(NotoFontRegistry fonts, MissingGlyphBehavior missingGlyphBehavior = MissingGlyphBehavior.Replace,
+        Action<MissingGlyphDiagnostic>? onMissingGlyph = null)
+    {
+        this.fonts = fonts;
+        this.missingGlyphBehavior = missingGlyphBehavior;
+        this.onMissingGlyph = onMissingGlyph;
+    }
+
+    /// <summary>表示文字列を同梱フォントで描画できる文字列に変換します。</summary>
+    public string ResolveText(string text, string? family, bool bold) =>
+        string.Concat(fonts.ResolveRuns(text, family, bold, missingGlyphBehavior, onMissingGlyph).Select(run => run.Text));
+
     /// <inheritdoc/>
     public void DrawText(SKCanvas canvas, string text, CellStyle style, LayoutRect content, float scale)
     {
@@ -37,7 +54,10 @@ public sealed class NotoPdfTextRenderer(NotoFontRegistry fonts) : IDisplayListTe
                 _ => TextAlignment.Auto
             }
         };
-        foreach (var run in fonts.ResolveRuns(text, font.Family, font.Bold))
+        var resolvedText = new System.Text.StringBuilder();
+        foreach (var run in fonts.ResolveRuns(text, font.Family, font.Bold, missingGlyphBehavior, onMissingGlyph))
+        {
+            resolvedText.Append(run.Text);
             block.AddText(run.Text, new Style
             {
                 FontFamily = run.Family,
@@ -48,6 +68,7 @@ public sealed class NotoPdfTextRenderer(NotoFontRegistry fonts) : IDisplayListTe
                 Underline = font.Underline ? UnderlineStyle.Solid : UnderlineStyle.None,
                 StrikeThrough = font.StrikeThrough ? StrikeThroughStyle.Solid : StrikeThroughStyle.None
             });
+        }
         float offset = style.VerticalAlignment switch
         {
             VerticalAlignment.Bottom => content.Height - block.MeasuredHeight,
@@ -58,7 +79,7 @@ public sealed class NotoPdfTextRenderer(NotoFontRegistry fonts) : IDisplayListTe
         if (block.Lines.Count > 1) offset = Math.Max(0, offset);
         if (style.WrapText && style.HorizontalAlignment == HorizontalAlignment.Justify)
             JustifyLines(block, content.Width);
-        builder.SetTextBoxes(SelectionBoxes(block, text, content, offset));
+        builder.SetTextBoxes(SelectionBoxes(block, resolvedText.ToString(), content, offset));
         builder.Add(new("save"));
         builder.Add(new("clipRect") { Values = [content.X, content.Y, content.Width, content.Height] });
         foreach (var run in block.FontRuns.Where(r => r.RunKind != FontRunKind.TrailingWhitespace && r.Glyphs.Length > 0))

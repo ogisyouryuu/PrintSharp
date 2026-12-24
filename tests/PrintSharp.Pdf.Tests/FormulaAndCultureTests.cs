@@ -113,8 +113,35 @@ public sealed class FormulaAndCultureTests
                 File.Copy(Path.Combine(AppContext.BaseDirectory, "Fonts", $"NotoSans-{weight}.ttf"), Path.Combine(directory, $"NotoSans-{weight}.ttf"));
             using var registry = new NotoFontRegistry(directory);
             Assert.NotEmpty(registry.ResolveRuns("Latin 123", null, false));
-            Assert.Contains("PrintSharp.Fonts.NotoSansCjk", Assert.Throws<InvalidOperationException>(() => registry.ResolveRuns("日本語", null, false).ToArray()).Message);
+            Assert.Throws<InvalidOperationException>(() => registry.ResolveRuns("日本語", null, false, MissingGlyphBehavior.Throw).ToArray());
+            var strictError = Assert.Throws<InvalidOperationException>(() => registry.ResolveRuns("Ⅾ", null, false, MissingGlyphBehavior.Throw).ToArray());
+            Assert.Contains("U+216E", strictError.Message);
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public void MissingGlyphsAreNormalizedOrReplacedAndVariationSelectorsAreIgnored()
+    {
+        using var fonts = new NotoFontRegistry(Path.Combine(AppContext.BaseDirectory, "Fonts"));
+        Assert.Equal("３Dくまモンケーキ", string.Concat(fonts.ResolveRuns("３Ⅾくまモンケーキ", null, false).Select(r => r.Text)));
+        Assert.Equal("３D", string.Concat(fonts.ResolveRuns("３Ⅾ", null, false).Select(r => r.Text)));
+        Assert.Equal("3D", string.Concat(fonts.ResolveRuns("3D", null, false).Select(r => r.Text)));
+        Assert.Equal("☎", string.Concat(fonts.ResolveRuns("☎️", null, false).Select(r => r.Text)));
+        Assert.Equal("", string.Concat(fonts.ResolveRuns("️", null, false).Select(r => r.Text)));
+        Assert.Equal("a□b", string.Concat(fonts.ResolveRuns("a😀b", null, false).Select(r => r.Text)));
+        Assert.Equal("が", string.Concat(fonts.ResolveRuns("が", null, false).Select(r => r.Text)));
+    }
+
+    [Fact]
+    public void PdfOptionsReportMissingGlyphReplacement()
+    {
+        var diagnostics = new List<MissingGlyphDiagnostic>();
+        var document = Document.Create(d => d.Page(p => p.Settings(s => s.Size(120, 100).Margins(5)).Columns(100).Report(r => r.Body(new[] { "３Ⅾ😀" }, 30,
+            (row, text) => row.Cell(text)))));
+        var preview = SkiaPdfRenderer.Instance.CreatePreview(document, new PdfRenderOptions { OnMissingGlyph = diagnostics.Add });
+        Assert.Contains(preview.Pages.SelectMany(p => p.TextRegions), r => r.Text == "３D□");
+        Assert.Contains(diagnostics, d => d.OriginalText == "Ⅾ" && d.CodePoints == "U+216E" && d.Replacement == "D");
+        Assert.Contains(diagnostics, d => d.OriginalText == "😀" && d.CodePoints == "U+1F600" && d.Replacement == "□");
     }
 }

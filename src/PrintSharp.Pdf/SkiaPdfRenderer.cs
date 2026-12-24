@@ -54,7 +54,7 @@ public sealed class SkiaPdfRenderer
         float scale = options.PointsPerLogicalUnit;
         if (!float.IsFinite(scale) || scale <= 0)
             throw new ArgumentOutOfRangeException(nameof(options), "PointsPerLogicalUnit must be a finite positive number.");
-        if ((options.TextRenderer ?? DefaultText.Value) is IDisplayListTextRenderer)
+        if (GetTextRenderer(options) is IDisplayListTextRenderer)
         {
             var snapshot = Instance.CreatePreview(document, options);
             output.Write(snapshot.ToPdfBytes());
@@ -113,7 +113,7 @@ public sealed class SkiaPdfRenderer
         ValidateTextPadding(options);
         float scale = options.PointsPerLogicalUnit;
         if (!float.IsFinite(scale) || scale <= 0) throw new ArgumentOutOfRangeException(nameof(options));
-        if ((options.TextRenderer ?? DefaultText.Value) is not IDisplayListTextRenderer textRenderer)
+        if (GetTextRenderer(options) is not IDisplayListTextRenderer textRenderer)
             throw new NotSupportedException("Preview requires IDisplayListTextRenderer.");
         var layout = GridLayoutEngine.Instance.CalculateDocument(document, usePointRowHeights: true);
         var resources = new Dictionary<string, DisplayResource>();
@@ -142,6 +142,11 @@ public sealed class SkiaPdfRenderer
                 {
                     var font = style.Font ?? FontSpec.Default;
                     style = style with { Font = font with { Family = resolver.Resolve(font).ResolvedFamilyName } };
+                }
+                if (textRenderer is NotoPdfTextRenderer notoRenderer)
+                {
+                    var font = style.Font ?? FontSpec.Default;
+                    text = notoRenderer.ResolveText(text, font.Family, font.Bold);
                 }
                 builder.SetTextBoxes(null);
                 textRenderer.AppendText(builder, text, style, content, scale);
@@ -279,9 +284,14 @@ public sealed class SkiaPdfRenderer
             style = style with { Font = font with { Family = resolver.Resolve(font).ResolvedFamilyName } };
         }
         canvas.Save();
-        try { (options.TextRenderer ?? DefaultText.Value).DrawText(canvas, text, style, content, scale); }
+        try { GetTextRenderer(options).DrawText(canvas, text, style, content, scale); }
         finally { canvas.Restore(); }
     }
+
+    private static IPdfTextRenderer GetTextRenderer(PdfRenderOptions options) => options.TextRenderer ??
+        (options.MissingGlyphBehavior == MissingGlyphBehavior.Replace && options.OnMissingGlyph is null
+            ? DefaultText.Value
+            : new NotoPdfTextRenderer(NotoFontRegistry.Default, options.MissingGlyphBehavior, options.OnMissingGlyph));
 
     private static string FormatValue(Cell cell, string? format, PdfRenderOptions options)
     {

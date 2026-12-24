@@ -52,9 +52,9 @@ public sealed class MultilingualPdfTests : IClassFixture<WebApplicationFactory<P
     }
 
     [Fact]
-    public void UnknownGlyphDoesNotSilentlyUseAnOsFont()
+    public void UnknownGlyphUsesBundledReplacementGlyph()
     {
-        Assert.Throws<InvalidOperationException>(() => NotoFontRegistry.Default.ResolveRuns("\U0010FFFF", null, false).ToArray());
+        Assert.Equal("□", string.Concat(NotoFontRegistry.Default.ResolveRuns("\U0010FFFF", null, false).Select(r => r.Text)));
     }
 
     [Fact]
