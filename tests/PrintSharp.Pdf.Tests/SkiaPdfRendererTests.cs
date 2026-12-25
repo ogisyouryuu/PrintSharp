@@ -10,6 +10,46 @@ namespace PrintSharp.Pdf.Tests;
 
 public sealed class SkiaPdfRendererTests
 {
+    [Theory]
+    [InlineData("𠮷", 0x20BB7, false)]
+    [InlineData("𩸽", 0x29E3D, false)]
+    [InlineData("𠮷", 0x20BB7, true)]
+    [InlineData("𩸽", 0x29E3D, true)]
+    public void SupplementaryIdeographsUseTheirFontGlyph(string text, int codePoint, bool bold)
+    {
+        var fonts = NotoFontRegistry.Default;
+        var style = new Topten.RichTextKit.Style { FontFamily = "NotoSansCJKjp", FontWeight = bold ? 700 : 400 };
+        using var font = new SKFont(fonts.TypefaceFromStyle(style, false));
+        ushort expected = font.GetGlyph(codePoint);
+        Assert.NotEqual((ushort)0, expected);
+        var document = Document.Create(d => d.Page(p => p.Settings(s => s.Margins(0)).Columns(100).Rows(40)
+            .Cell(0, 0, c => c.Text(text).Style(new CellStyle { Font = new("NotoSansCJKjp", 10, bold) }))));
+        var preview = SkiaPdfRenderer.Instance.CreatePreview(document);
+        var glyph = Assert.Single(preview.Pages[0].Commands.Single(c => c.Op == "glyphRun").Glyphs!);
+        using var outlineFont = new SKFont(fonts.TypefaceFromStyle(style, false), 1);
+        using var path = outlineFont.GetGlyphPath(expected);
+        Assert.NotNull(path);
+        Assert.Equal(path.ToSvgPathData(), preview.Resources[glyph.ResourceId].Data);
+        using var pdf = PdfReader.Open(preview.ToPdfBytes());
+        Assert.Equal(text, pdf.GetPage(1).Text);
+    }
+
+    [Fact]
+    public void SupplementaryIdeographsPreserveTextAndSelectionAcrossWrappedLines()
+    {
+        const string text = "前𠮷𩸽後𠮷名前";
+        var document = Document.Create(d => d.Page(p => p.Settings(s => s.Margins(0)).Columns(35).Rows(100)
+            .Cell(0, 0, c => c.Text(text).Style(new CellStyle { WrapText = true, Font = new("NotoSansCJKjp", 12) }))));
+        var preview = SkiaPdfRenderer.Instance.CreatePreview(document);
+        var region = Assert.Single(preview.Pages[0].TextRegions);
+        Assert.Equal(text, region.Text);
+        Assert.Contains(region.Boxes!, b => b.Start == 1 && b.Length == 2);
+        Assert.Contains(region.Boxes!, b => b.Start == 3 && b.Length == 2);
+        Assert.True(region.Boxes!.Select(b => b.Y).Distinct().Count() > 1);
+        using var pdf = PdfReader.Open(preview.ToPdfBytes());
+        Assert.Equal(text, pdf.GetPage(1).Text);
+    }
+
     [Fact]
     public void AutomaticPagination_ExportsPhysicalPagesWithoutMutatingLogicalDocument()
     {

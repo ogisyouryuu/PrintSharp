@@ -1,3 +1,4 @@
+using System.Text;
 using PrintSharp.Layout;
 using PrintSharp.Pdf.Preview;
 using PrintSharp.Styles;
@@ -58,7 +59,10 @@ public sealed class NotoPdfTextRenderer : IDisplayListTextRenderer
         foreach (var run in fonts.ResolveRuns(text, font.Family, font.Bold, missingGlyphBehavior, onMissingGlyph))
         {
             resolvedText.Append(run.Text);
-            block.AddText(run.Text, new Style
+            // UTF-16 の代理対は明示的に Unicode スカラー値へ変換してから渡します。
+            // RichTextKit の文字列変換では補助平面の値が欠落する場合があります。
+            var codePoints = run.Text.EnumerateRunes().Select(r => r.Value).ToArray();
+            block.AddText(new Slice<int>(codePoints), new Style
             {
                 FontFamily = run.Family,
                 FontSize = Math.Max(1, font.Size * scale),
