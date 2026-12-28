@@ -68,6 +68,30 @@ public sealed class PrintGenerationService : IPrintGenerationService, IDisposabl
             return materialize(SkiaPdfRenderer.Instance.CreatePreview(Prepare(converted, template, true, ct), _pdfOptions, ct));
         }, token);
 
+    public Task<T> CreatePreviewAsync<T>(PrintRequest request, Func<PreviewDocument, CancellationToken, Task<T>> materialize, CancellationToken token) =>
+        RunMaterializeAsync(ct => SkiaPdfRenderer.Instance.CreatePreview(Prepare(request, true, ct), _pdfOptions, ct), materialize, token);
+
+    public Task<T> CreatePreviewAsync<T>(byte[] template, PrintDataSet data, Func<PreviewDocument, CancellationToken, Task<T>> materialize, CancellationToken token) =>
+        RunMaterializeAsync(ct =>
+        {
+            using var converted = new PrintDataSetAdapter(_limits).Convert(data, ct);
+            return SkiaPdfRenderer.Instance.CreatePreview(Prepare(converted, template, true, ct), _pdfOptions, ct);
+        }, materialize, token);
+
+    private async Task<T> RunMaterializeAsync<T>(Func<CancellationToken, PreviewDocument> render,
+        Func<PreviewDocument, CancellationToken, Task<T>> materialize, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(_limits.ProcessingTimeoutSeconds));
+        await _slots.WaitAsync(timeout.Token);
+        try
+        {
+            var preview = await Task.Run(() => render(timeout.Token), CancellationToken.None);
+            return await materialize(preview, timeout.Token);
+        }
+        finally { _slots.Release(); }
+    }
+
     private byte[] Generate(PrintRequest request, bool pdf, CancellationToken token)
     {
         var document = Prepare(request, pdf, token);

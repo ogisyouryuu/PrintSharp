@@ -356,6 +356,8 @@ export class PrintPreview extends EventTarget {
         action('copy', () => { void this.copySelection().catch(error => this.showError(error)); });
         this.buttons.get('copy').addEventListener('mousedown', event => event.preventDefault());
         action('search', () => this.searchPanel.toggle());
+        if (options.showPrintButton)
+            action('print', () => this.emit('printrequest', undefined));
         action('retry', () => { void this.retry().catch(() => { }); });
         this.status = document.createElement('div');
         this.status.className = 'status';
@@ -467,6 +469,7 @@ export class PrintPreview extends EventTarget {
     search(query) { this.assertAlive(); return this.searchPanel.search(query); }
     nextSearchResult() { this.assertAlive(); return this.searchPanel.move(1); }
     previousSearchResult() { this.assertAlive(); return this.searchPanel.move(-1); }
+    openSearch() { this.assertAlive(); this.searchPanel.open(); }
     closeSearch() { this.assertAlive(); this.searchPanel.close(); }
     get thumbnailsVisible() { return this.thumbnailsOpen; }
     get viewMode() { return this.mode; }
@@ -764,8 +767,9 @@ export class PrintPreview extends EventTarget {
 }
 export function createPrintPreview(container, options) { return new PrintPreview(container, options); }
 /** Blazor には描画結果のイベントだけを返します。 */
-export function mountBlazor(container, baseUrl, documentId, initialPage, zoom, callback, viewMode = 'single-page', thumbnails = false, textSelection = true, toolbar = true, labels, headers, credentials = 'same-origin', deleteOnDispose = false) {
-    const preview = createPrintPreview(container, { source: createHttpPreviewSource({ baseUrl, documentId, deleteOnDispose, requestInit: { headers: headers ?? {}, credentials } }), initialPage, zoom, viewMode, thumbnails, textSelection, toolbar, labels: labels ?? undefined });
+export function mountBlazor(container, baseUrl, documentId, initialPage, zoom, callback, viewMode = 'single-page', thumbnails = false, textSelection = true, toolbar = true, labels, headers, credentials = 'same-origin', deleteOnDispose = false, showPrintButton = false) {
+    const preview = createPrintPreview(container, { source: createHttpPreviewSource({ baseUrl, documentId, deleteOnDispose, requestInit: { headers: headers ?? {}, credentials } }), initialPage, zoom, viewMode, thumbnails, textSelection, toolbar, labels: labels ?? undefined, showPrintButton });
+    preview.addEventListener('printrequest', () => { void callback.invokeMethodAsync('OnPrintRequested').catch(() => { }); });
     preview.addEventListener('selectionchange', event => { void callback.invokeMethodAsync('OnSelectionChanged', event.detail).catch(() => { }); });
     preview.addEventListener('textselectionchange', event => { void callback.invokeMethodAsync('OnTextSelectionChanged', event.detail).catch(() => { }); });
     preview.addEventListener('searchchange', event => { void callback.invokeMethodAsync('OnSearchChanged', event.detail).catch(() => { }); });

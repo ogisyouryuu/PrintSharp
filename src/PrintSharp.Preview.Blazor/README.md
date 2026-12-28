@@ -25,3 +25,15 @@ Search is available in the toolbar. `SearchChanged` returns a `PreviewSearchStat
 Text selection defaults to enabled. Use `TextSelection` / `@bind-TextSelection`, `SelectionChanged` (string), `SetTextSelectionAsync(bool)` and `ClearSelectionAsync()`. Use the built-in Copy button or Ctrl+C / Command+C; the button runs directly in the browser to preserve clipboard user activation. Selection is limited to mounted pages and can be cleared when virtualization releases a page.
 
 `Labels` is a strongly typed `PreviewLabels` object (for example, `new() { Loading = "Loading…" }`). Built-in locales: English, Japanese, simplified/traditional Chinese and Korean; unknown languages fall back to English. `GetPdfUrl("report.pdf")` sets the download filename. `DeleteOnDispose="true"` deletes the old session on disposal or document changes using the same authentication settings; the default is false and TTL remains the fallback after disconnect.
+
+## Module URL and host printing
+
+`ModuleUrl` defaults to `./_content/PrintSharp.Preview.Blazor/preview.js`. Set it to the URL resolved by the host when using fingerprinted static assets or a custom asset location. The module's relative imports must also be available beside it. For a subdirectory deployment, configure the host's base URL (for example, `/pms/`) and ensure the static assets are served under that base. Configure `BaseUrl` separately for the preview API.
+
+```razor
+<PrintSharpPreview @ref="_preview" DocumentId="@documentId"
+                   BaseUrl="api/previews" ModuleUrl="@previewModuleUrl"
+                   OnPrintRequested="PrintOnDeviceAsync" />
+```
+
+When `OnPrintRequested` has a delegate, the default toolbar shows a Print button. The host handles the callback and chooses how to print. Set `Labels.Print` to customize the button text. No print button is shown by default. With `Toolbar="false"`, call `OpenSearchAsync()` and `CloseSearchAsync()` through the component reference after `Ready` to control the built-in search bar.

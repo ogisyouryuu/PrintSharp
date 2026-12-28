@@ -16,10 +16,11 @@ public sealed class PrintPreviewOptions
 }
 public interface IPrintPreviewStore
 {
-    PreviewSession Create(Document document, ClaimsPrincipal owner, PdfRenderOptions? options = null, CancellationToken ct = default);
-    PreviewSession Create(PreviewDocument preview, ClaimsPrincipal owner, CancellationToken ct = default);
-    PreviewEntry Get(string documentId, ClaimsPrincipal owner);
-    bool Delete(string documentId, ClaimsPrincipal owner);
+    ValueTask<PreviewSession> CreateAsync(Document document, string ownerKey, PdfRenderOptions? options = null, CancellationToken ct = default)
+        => CreateAsync(PrintSharp.Pdf.SkiaPdfRenderer.Instance.CreatePreview(document, options, ct), ownerKey, ct);
+    ValueTask<PreviewSession> CreateAsync(PreviewDocument preview, string ownerKey, CancellationToken ct = default);
+    ValueTask<PreviewEntry?> GetAsync(string documentId, string ownerKey, CancellationToken ct = default);
+    ValueTask<bool> DeleteAsync(string documentId, string ownerKey, CancellationToken ct = default);
 }
 public sealed record PreviewSession(string DocumentId, int PageCount, DateTimeOffset ExpiresAt);
 public sealed class PreviewException(string message, int status) : Exception(message)

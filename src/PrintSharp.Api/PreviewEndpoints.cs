@@ -18,11 +18,16 @@ public static class PreviewEndpoints
         var options = context.RequestServices.GetRequiredService<IOptions<PrintApiOptions>>().Value;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         timeout.CancelAfter(TimeSpan.FromSeconds(options.ProcessingTimeoutSeconds));
+        var ownerKey = context.RequestServices.GetRequiredService<IOptions<PrintPreviewOptions>>().Value.OwnerResolver(context.User);
         PreviewEntry entry;
         if (upload)
         {
             var (template, data) = await MultipartPrintRequestReader.ReadAsync(context.Request, options, timeout.Token);
-            entry = await service.CreatePreviewAsync(template, data, document => { var session = store.Create(document, context.User, timeout.Token); return store.Get(session.DocumentId, context.User); }, timeout.Token);
+            entry = await service.CreatePreviewAsync(template, data, async (document, ct) =>
+            {
+                var session = await store.CreateAsync(document, ownerKey, ct);
+                return await store.GetAsync(session.DocumentId, ownerKey, ct) ?? throw new PreviewException("Preview is missing or expired. Create it again.", 404);
+            }, timeout.Token);
         }
         else
         {
@@ -39,7 +44,11 @@ public static class PreviewEndpoints
             body.Position = 0;
             var request = await JsonSerializer.DeserializeAsync<PrintRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web), timeout.Token)
                 ?? throw new PrintValidationException("request", "required", "Request is required.");
-            entry = await service.CreatePreviewAsync(request, document => { var session = store.Create(document, context.User, timeout.Token); return store.Get(session.DocumentId, context.User); }, timeout.Token);
+            entry = await service.CreatePreviewAsync(request, async (document, ct) =>
+            {
+                var session = await store.CreateAsync(document, ownerKey, ct);
+                return await store.GetAsync(session.DocumentId, ownerKey, ct) ?? throw new PreviewException("Preview is missing or expired. Create it again.", 404);
+            }, timeout.Token);
         }
         context.Response.StatusCode = 201;
         context.Response.Headers.Location = $"/api/v1/previews/{entry.Id}";

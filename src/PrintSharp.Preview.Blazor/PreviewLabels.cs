@@ -57,6 +57,9 @@ public sealed class PreviewLabels
     /// <summary>search の表示文言。{page} と {total} はページ番号に置換されます。</summary>
     [JsonPropertyName("search"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Search { get; set; }
+    /// <summary>印刷ボタンの表示文言。</summary>
+    [JsonPropertyName("print"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Print { get; set; }
     /// <summary>textSelection の表示文言。{page} と {total} はページ番号に置換されます。</summary>
     [JsonPropertyName("textSelection"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TextSelection { get; set; }

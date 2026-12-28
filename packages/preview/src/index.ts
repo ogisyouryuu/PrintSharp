@@ -217,6 +217,7 @@ export interface PreviewOptions {
   cachePages?: number; maxCanvasPixels?: number;
   textSelection?: boolean; thumbnails?: boolean; viewMode?: ViewMode; maxCacheBytes?: number; maxTotalCanvasPixels?: number;
   labels?: Partial<PreviewLabels>;
+  showPrintButton?: boolean;
 }
 const styles = `
 .text-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none;text-align:left;user-select:text}.text-region{position:absolute;overflow:hidden;pointer-events:none}.text-cluster{position:absolute;color:transparent;white-space:pre;font-family:sans-serif;transform-origin:top left;cursor:text;pointer-events:auto;user-select:text;unicode-bidi:isolate}.text-cluster::selection{background:#3185ff66;color:transparent}.search-overlay{z-index:1}
@@ -308,6 +309,7 @@ export class PrintPreview extends EventTarget {
     action('copy', () => { void this.copySelection().catch(error => this.showError(error)); });
     this.buttons.get('copy')!.addEventListener('mousedown', event => event.preventDefault());
     action('search', () => this.searchPanel.toggle());
+    if (options.showPrintButton) action('print', () => this.emit('printrequest', undefined));
     action('retry', () => { void this.retry().catch(() => {}); });
     this.status = document.createElement('div'); this.status.className = 'status'; this.status.setAttribute('role', 'status'); this.status.setAttribute('aria-live', 'polite'); shell.append(this.status);
     this.copyStatus = document.createElement('div'); this.copyStatus.className = 'copy-status';
@@ -370,6 +372,7 @@ export class PrintPreview extends EventTarget {
   search(query: string): Promise<void> { this.assertAlive(); return this.searchPanel.search(query); }
   nextSearchResult(): Promise<void> { this.assertAlive(); return this.searchPanel.move(1); }
   previousSearchResult(): Promise<void> { this.assertAlive(); return this.searchPanel.move(-1); }
+  openSearch(): void { this.assertAlive(); this.searchPanel.open(); }
   closeSearch(): void { this.assertAlive(); this.searchPanel.close(); }
   get thumbnailsVisible(): boolean { return this.thumbnailsOpen; }
   get viewMode(): ViewMode { return this.mode; }
@@ -560,8 +563,9 @@ export class PrintPreview extends EventTarget {
 export function createPrintPreview(container: HTMLElement, options: PreviewOptions): PrintPreview { return new PrintPreview(container, options); }
 
 /** Blazor には描画結果のイベントだけを返します。 */
-export function mountBlazor(container: HTMLElement, baseUrl: string, documentId: string, initialPage: number, zoom: Zoom, callback: { invokeMethodAsync(method: string, ...args: unknown[]): Promise<unknown> }, viewMode: ViewMode = 'single-page', thumbnails = false, textSelection = true, toolbar = true, labels?: PreviewOptions['labels'], headers?: Record<string, string>, credentials: RequestCredentials = 'same-origin', deleteOnDispose = false): PrintPreview {
-  const preview = createPrintPreview(container, { source: createHttpPreviewSource({ baseUrl, documentId, deleteOnDispose, requestInit: { headers: headers ?? {}, credentials } }), initialPage, zoom, viewMode, thumbnails, textSelection, toolbar, labels: labels ?? undefined });
+export function mountBlazor(container: HTMLElement, baseUrl: string, documentId: string, initialPage: number, zoom: Zoom, callback: { invokeMethodAsync(method: string, ...args: unknown[]): Promise<unknown> }, viewMode: ViewMode = 'single-page', thumbnails = false, textSelection = true, toolbar = true, labels?: PreviewOptions['labels'], headers?: Record<string, string>, credentials: RequestCredentials = 'same-origin', deleteOnDispose = false, showPrintButton = false): PrintPreview {
+  const preview = createPrintPreview(container, { source: createHttpPreviewSource({ baseUrl, documentId, deleteOnDispose, requestInit: { headers: headers ?? {}, credentials } }), initialPage, zoom, viewMode, thumbnails, textSelection, toolbar, labels: labels ?? undefined, showPrintButton });
+  preview.addEventListener('printrequest', () => { void callback.invokeMethodAsync('OnPrintRequested').catch(() => {}); });
   preview.addEventListener('selectionchange', event => { void callback.invokeMethodAsync('OnSelectionChanged', (event as CustomEvent).detail).catch(() => {}); });
   preview.addEventListener('textselectionchange', event => { void callback.invokeMethodAsync('OnTextSelectionChanged', (event as CustomEvent).detail).catch(() => {}); });
   preview.addEventListener('searchchange', event => { void callback.invokeMethodAsync('OnSearchChanged', (event as CustomEvent).detail).catch(() => {}); });

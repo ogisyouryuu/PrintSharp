@@ -49,6 +49,42 @@ public sealed class PreviewEntry
         this.Size = Pdf.LongLength + _manifest.Length + _text.Length + _pages.Sum(p => (long)p.Length) + _resources.Values.Sum(p => (long)p.Length);
     }
 
+    // 圧縮済みデータをそのまま保存し、復元時の再圧縮を避けます。
+    private sealed record Snapshot(int Version, string Id, string Revision, DateTimeOffset ExpiresAt,
+        string Owner, string FileName, byte[][] Pages, byte[] Pdf, byte[] Manifest, byte[] Text,
+        Dictionary<string, byte[]> Resources);
+
+    private PreviewEntry(Snapshot snapshot)
+    {
+        Id = snapshot.Id;
+        Revision = snapshot.Revision;
+        ExpiresAt = snapshot.ExpiresAt;
+        Owner = snapshot.Owner;
+        FileName = snapshot.FileName;
+        _pages = snapshot.Pages;
+        Pdf = snapshot.Pdf;
+        _manifest = snapshot.Manifest;
+        _text = snapshot.Text;
+        _resources = snapshot.Resources;
+        Size = Pdf.LongLength + _manifest.Length + _text.Length
+            + _pages.Sum(p => (long)p.Length) + _resources.Values.Sum(p => (long)p.Length);
+    }
+
+    /// <summary>圧縮済みのプレビューデータをスナップショットに変換します。</summary>
+    public byte[] ToSnapshotBytes() => JsonSerializer.SerializeToUtf8Bytes(new Snapshot(
+        1, Id, Revision, ExpiresAt, Owner, FileName, _pages, Pdf, _manifest, _text, _resources));
+
+    /// <summary>スナップショットからプレビューデータを復元します。</summary>
+    public static PreviewEntry FromSnapshotBytes(ReadOnlySpan<byte> bytes)
+    {
+        var snapshot = JsonSerializer.Deserialize<Snapshot>(bytes);
+        if (snapshot is null || snapshot.Version != 1 || snapshot.Id is null || snapshot.Revision is null
+            || snapshot.Owner is null || snapshot.FileName is null || snapshot.Pages is null
+            || snapshot.Pdf is null || snapshot.Manifest is null || snapshot.Text is null || snapshot.Resources is null)
+            throw new InvalidDataException("Unsupported or incomplete preview snapshot.");
+        return new PreviewEntry(snapshot);
+    }
+
     public byte[] ManifestBytes(bool v2, bool gzip = false)
     {
         if (v2) return gzip ? _manifest : Expand(_manifest);

@@ -14,6 +14,21 @@ public static class PreviewExtensions
         services.TryAddSingleton<IPrintPreviewStore, PreviewStore>();
         return services;
     }
+    /// <summary>ホストが登録した IDistributedCache を使用するスナップショット保存機能を追加します。</summary>
+    public static IServiceCollection AddPrintSharpPreviewSnapshotCache(this IServiceCollection services)
+    {
+        services.TryAddSingleton<DistributedPreviewSnapshotCache>();
+        return services;
+    }
+
+    /// <summary>ホストの IDistributedCache を使用するプレビュー保存方式を選択します。</summary>
+    public static IServiceCollection AddPrintSharpPreviewDistributedCache(this IServiceCollection services)
+    {
+        services.AddPrintSharpPreviewSnapshotCache();
+        services.Replace(ServiceDescriptor.Singleton<IPrintPreviewStore, DistributedPreviewStore>());
+        return services;
+    }
+
     public static RouteGroupBuilder MapPrintSharpPreview(this IEndpointRouteBuilder app, string prefix = "/api/previews")
     {
         var group = app.MapGroup(prefix);
@@ -22,44 +37,52 @@ public static class PreviewExtensions
             try { return await next(context); }
             catch (PreviewException error) { return Results.Problem(statusCode: error.Status, detail: error.Message); }
         });
-        group.MapGet("/{id}", (string id, HttpContext context, IPrintPreviewStore store) =>
+        group.MapGet("/{id}", async (string id, HttpContext context, IPrintPreviewStore store) =>
         {
-            var entry = store.Get(id, context.User);
+            var entry = await store.GetAsync(id, ResolveOwner(context), context.RequestAborted)
+                ?? throw new PreviewException("Preview is missing or expired. Create it again.", 404);
             return Cached(context, entry, entry.ManifestBytes(V2(context), Gzip(context)), "manifest");
         });
-        group.MapGet("/{id}/pages/{pageNumber:int}", (string id, int pageNumber, HttpContext context, IPrintPreviewStore store) =>
+        group.MapGet("/{id}/pages/{pageNumber:int}", async (string id, int pageNumber, HttpContext context, IPrintPreviewStore store) =>
         {
-            var entry = store.Get(id, context.User);
+            var entry = await store.GetAsync(id, ResolveOwner(context), context.RequestAborted)
+                ?? throw new PreviewException("Preview is missing or expired. Create it again.", 404);
             if (pageNumber < 1 || pageNumber > entry.PageCount)
                 throw new PreviewException( "Page number is outside the document.", 404);
             return Cached(context, entry, entry.Page(pageNumber, V2(context), Gzip(context)), $"page-{pageNumber}");
         });
-        group.MapGet("/{id}/text", (string id, HttpContext context, IPrintPreviewStore store) =>
+        group.MapGet("/{id}/text", async (string id, HttpContext context, IPrintPreviewStore store) =>
         {
-            var entry = store.Get(id, context.User);
+            var entry = await store.GetAsync(id, ResolveOwner(context), context.RequestAborted)
+                ?? throw new PreviewException("Preview is missing or expired. Create it again.", 404);
             return Cached(context, entry, entry.Text(V2(context), Gzip(context)), "text");
         });
-        group.MapGet("/{id}/pdf", (string id, HttpContext context, IPrintPreviewStore store) =>
+        group.MapGet("/{id}/pdf", async (string id, HttpContext context, IPrintPreviewStore store) =>
         {
-            var entry = store.Get(id, context.User);
+            var entry = await store.GetAsync(id, ResolveOwner(context), context.RequestAborted)
+                ?? throw new PreviewException("Preview is missing or expired. Create it again.", 404);
             context.Response.Headers.CacheControl = "private, no-store";
             return Results.File(entry.Pdf, "application/pdf", PdfFileName.Sanitize(context.Request.Query["filename"].FirstOrDefault() ?? entry.FileName));
         });
-        group.MapGet("/{id}/resources", (string id, HttpContext context, IPrintPreviewStore store) =>
+        group.MapGet("/{id}/resources", async (string id, HttpContext context, IPrintPreviewStore store) =>
         {
-            var entry = store.Get(id, context.User);
+            var entry = await store.GetAsync(id, ResolveOwner(context), context.RequestAborted)
+                ?? throw new PreviewException("Preview is missing or expired. Create it again.", 404);
             var ids = context.Request.Query["ids"].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
             if (ids.Length is 0 or > 128) throw new PreviewException("Request between 1 and 128 resource IDs.", 400);
             string part = "resources-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join(',', ids))));
             return Cached(context, entry, entry.Resources(ids, Gzip(context)), part);
         });
-        group.MapDelete("/{id}", (string id, HttpContext context, IPrintPreviewStore store) =>
+        group.MapDelete("/{id}", async (string id, HttpContext context, IPrintPreviewStore store) =>
         {
-            store.Delete(id, context.User);
+            await store.DeleteAsync(id, ResolveOwner(context), context.RequestAborted);
             return Results.NoContent();
         });
         return group;
     }
+
+    private static string ResolveOwner(HttpContext context)
+        => context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<PrintPreviewOptions>>().Value.OwnerResolver(context.User);
 
     private static bool V2(HttpContext context) => context.Request.Query["schemaVersion"] == "2";
     private static bool Gzip(HttpContext context)

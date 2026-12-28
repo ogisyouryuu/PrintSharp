@@ -10,6 +10,8 @@
     [Parameter, EditorRequired] public string DocumentId { get; set; } = "";
     [Parameter] public string BaseUrl { get; set; } = "/api/previews";
     [Parameter] public bool DeleteOnDispose { get; set; }
+    [Parameter] public string ModuleUrl { get; set; } = "./_content/PrintSharp.Preview.Blazor/preview.js";
+    [Parameter] public EventCallback OnPrintRequested { get; set; }
     [Parameter] public bool Toolbar { get; set; } = true;
     [Parameter] public int Page { get; set; } = 1;
     [Parameter] public double Zoom { get; set; }
@@ -41,6 +43,7 @@
     [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object>? AdditionalAttributes { get; set; }
     private ElementReference _container;
     private IJSObjectReference? _module;
+    private string? _moduleUrl;
     private IJSObjectReference? _preview;
     private DotNetObjectReference<PrintSharpPreview>? _callback;
     private (string, string, int)? _loaded;
@@ -59,7 +62,7 @@
                 _loaded = null;
                 return;
             }
-            var configuration = System.Text.Json.JsonSerializer.Serialize(new { Toolbar, Labels, RequestHeaders, Credentials, DeleteOnDispose });
+            var configuration = System.Text.Json.JsonSerializer.Serialize(new { Toolbar, Labels, RequestHeaders, Credentials, DeleteOnDispose, ModuleUrl, ShowPrintButton = OnPrintRequested.HasDelegate });
             if (_loaded == (BaseUrl, DocumentId, InitialPage) && _configuration == configuration)
             {
                 if (_preview is not null && _loadedMode != ViewMode) { await _preview.InvokeVoidAsync("setViewMode", ViewMode); _loadedMode = ViewMode; }
@@ -69,7 +72,13 @@
                 if (_preview is not null && Zoom > 0 && Zoom != _currentZoom) { _currentZoom = Zoom; await SetZoomAsync(Zoom); }
                 return;
             }
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/PrintSharp.Preview.Blazor/preview.js");
+            if (_module is not null && _moduleUrl != ModuleUrl)
+            {
+                if (_preview is not null) { await _preview.InvokeVoidAsync("destroy", false); await _preview.DisposeAsync(); _preview = null; }
+                await _module.DisposeAsync(); _module = null;
+            }
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", ModuleUrl);
+            _moduleUrl = ModuleUrl;
             if (_disposed) { await _module.DisposeAsync(); return; }
             if (_preview is not null)
             {
@@ -78,7 +87,7 @@
             }
             _callback?.Dispose();
             _callback = DotNetObjectReference.Create(this);
-            _preview = await _module.InvokeAsync<IJSObjectReference>("mountBlazor", _container, BaseUrl, DocumentId, Page != 1 ? Page : InitialPage, Zoom > 0 ? (object)Zoom : "fit-width", _callback, ViewMode, Thumbnails, TextSelection, Toolbar, Labels, RequestHeaders, Credentials, DeleteOnDispose);
+            _preview = await _module.InvokeAsync<IJSObjectReference>("mountBlazor", _container, BaseUrl, DocumentId, Page != 1 ? Page : InitialPage, Zoom > 0 ? (object)Zoom : "fit-width", _callback, ViewMode, Thumbnails, TextSelection, Toolbar, Labels, RequestHeaders, Credentials, DeleteOnDispose, OnPrintRequested.HasDelegate);
             if (_disposed)
             {
                 await _preview.InvokeVoidAsync("destroy");
@@ -108,11 +117,13 @@
     public Task SearchAsync(string query) => InvokePreviewAsync("search", query);
     public Task NextSearchResultAsync() => InvokePreviewAsync("nextSearchResult");
     public Task PreviousSearchResultAsync() => InvokePreviewAsync("previousSearchResult");
+    public Task OpenSearchAsync() => InvokePreviewAsync("openSearch");
     public Task CloseSearchAsync() => InvokePreviewAsync("closeSearch");
     [JSInvokable] public Task OnPageChanged(int page) { _currentPage = Page = page; return PageChanged.InvokeAsync(page); }
     [JSInvokable] public Task OnZoomChanged(double zoom) { _currentZoom = Zoom = zoom; return ZoomChanged.InvokeAsync(zoom); }
     [JSInvokable] public Task OnPageCountChanged(int count) => PageCountChanged.InvokeAsync(count);
     [JSInvokable] public Task OnLoadingChanged(bool loading) => LoadingChanged.InvokeAsync(loading);
+    [JSInvokable("OnPrintRequested")] public Task HandlePrintRequested() => OnPrintRequested.InvokeAsync();
     [JSInvokable] public Task OnReady() => Ready.InvokeAsync();
     public Task ZoomInAsync() => InvokePreviewAsync("zoomIn");
     public Task ZoomOutAsync() => InvokePreviewAsync("zoomOut");
